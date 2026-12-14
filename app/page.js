@@ -1,457 +1,292 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { makeBomb, bombSolved, releaseDigit, SYMBOLS } from '@/lib/bomb';
+import { Engine } from '@/lib/game/engine';
+import { LEVELS, START_SETTINGS, BOT_TYPES, POWERUPS } from '@/lib/game/config';
 
-const LEVELS = [
-  {
-    name: 'Metro Station', time: 180, persona: 'veteran', expert: 'Major Rao (Veteran)',
-    modules: ['wires'], wires: [3, 4], msgLimit: null, mult: 1,
-    briefing: 'Rush hour at Rajiv Chowk Metro. A suspicious bag was found on platform 2. It has a simple wires module. Major Rao is on the radio and has the manual. Describe what you see and he will guide you.',
-  },
-  {
-    name: 'Cricket Stadium', time: 150, persona: 'rookie', expert: 'Constable Arjun (Rookie)',
-    modules: ['wires', 'button'], wires: [4, 5], msgLimit: null, mult: 2,
-    briefing: 'Under the stands at the stadium, 40,000 fans above you. This bomb has wires and a button. Major Rao is busy, so you get Constable Arjun. It is his first day. Be clear and patient.',
-  },
-  {
-    name: 'Parliament', time: 120, persona: 'mole', expert: 'Agent K',
-    modules: ['wires', 'button', 'keypad'], wires: [5, 6], msgLimit: 8, mult: 3,
-    briefing: 'The big one. Wires, a button and a symbol keypad. Agent K is your expert, but intel says there is a mole in the squad. Some of the advice may be wrong on purpose. Use "Show rule" to check, and you only get 8 radio calls.',
-  },
-];
+const START_LIVES = 3;
 
-const STRIKES_MAX = 3;
-const CHIPS_FULL = ['wires', 'button', 'symbols', 'red', 'blue', 'yellow', 'white', 'black', 'first', 'last', 'top', 'it says', 'what next?'];
-const CHIPS_FEW = ['red', 'blue', 'yellow', 'white', 'black'];
-const fmt = (s) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`;
-
-export default function Game() {
-  const [screen, setScreen] = useState('welcome'); // welcome | briefing | playing | levelWon | gameOver | victory
+export default function Home() {
+  const [screen, setScreen] = useState('welcome'); // welcome | briefing | playing | result
   const [levelIdx, setLevelIdx] = useState(0);
-  const [bomb, setBomb] = useState(null);
-  const [timeLeft, setTimeLeft] = useState(0);
-  const [strikes, setStrikes] = useState(0);
-  const [score, setScore] = useState(0);
-  const [scoreAtStart, setScoreAtStart] = useState(0);
-  const [levelScore, setLevelScore] = useState(null);
-  const [chat, setChat] = useState([]);
-  const [input, setInput] = useState('');
-  const [waiting, setWaiting] = useState(false);
-  const [msgsUsed, setMsgsUsed] = useState(0);
-  const [lastRules, setLastRules] = useState([]);
-  const [showRules, setShowRules] = useState(false);
+  const [lives, setLives] = useState(START_LIVES);
+  const [total, setTotal] = useState(0);
+  const [scoreBefore, setScoreBefore] = useState(0);
+  const [settings, setSettings] = useState(START_SETTINGS);
+  const [director, setDirector] = useState(null);
+  const [result, setResult] = useState(null);
+  const [coach, setCoach] = useState(null);
   const [best, setBest] = useState(0);
   const [unlocked, setUnlocked] = useState(1);
-  const [flash, setFlash] = useState('');
-  const [endReason, setEndReason] = useState('');
-  const timeRef = useRef(0);
-  const msgsEnd = useRef(null);
+  const [runId, setRunId] = useState(0);
   const level = LEVELS[levelIdx];
 
   useEffect(() => {
-    setBest(Number(localStorage.getItem('defuse-best') || 0));
-    setUnlocked(Number(localStorage.getItem('defuse-unlocked') || 1));
+    setBest(Number(localStorage.getItem('blast-best') || 0));
+    setUnlocked(Number(localStorage.getItem('blast-unlocked') || 1));
   }, []);
 
-  // Countdown. Paused while waiting for the expert's reply.
-  useEffect(() => {
-    if (screen !== 'playing' || waiting) return;
-    const id = setInterval(() => {
-      setTimeLeft((t) => {
-        const n = Math.max(0, t - 1);
-        timeRef.current = n;
-        return n;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [screen, waiting]);
-
-  useEffect(() => {
-    if (screen === 'playing' && timeLeft <= 0) lose('The timer hit 0:00. The bomb exploded.');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeLeft, screen]);
-
-  useEffect(() => {
-    msgsEnd.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chat, waiting]);
-
-  // ---------- helpers ----------
-  const sys = (text) => setChat((c) => [...c, { role: 'system', text }]);
-  function flashIt(kind) {
-    setFlash(kind);
-    setTimeout(() => setFlash(''), 450);
-  }
-  function saveBest(total) {
-    if (total > best) {
-      setBest(total);
-      localStorage.setItem('defuse-best', String(total));
-    }
-  }
-  function unlock(n) {
-    if (n > unlocked) {
-      setUnlocked(n);
-      localStorage.setItem('defuse-unlocked', String(n));
-    }
-  }
-
-  // ---------- flow ----------
-  function startRun(fromLevel = 0) {
-    setLevelIdx(fromLevel);
-    setScore(0);
-    setStrikes(0);
+  function startRun(i = 0) {
+    setLevelIdx(i);
+    setLives(START_LIVES);
+    setTotal(0);
+    setSettings(START_SETTINGS);
+    setDirector(null);
     setScreen('briefing');
   }
-  function beginLevel() {
-    const b = makeBomb(level);
-    setBomb(b);
-    setTimeLeft(level.time);
-    timeRef.current = level.time;
-    setMsgsUsed(0);
-    setLastRules([]);
-    setInput('');
-    setScoreAtStart(score);
-    setChat([{ role: 'system', text: `Radio connected to ${level.expert}. This bomb has: ${Object.keys(b).join(', ')}.` }]);
+
+  function play() {
+    setScoreBefore(total);
+    setRunId((n) => n + 1);
     setScreen('playing');
   }
+
+  async function handleEnd(r) {
+    const newTotal = total + r.score;
+    setResult(r);
+    setTotal(newTotal);
+    setLives(r.lives);
+    setCoach({ loading: true });
+    setScreen('result');
+    if (newTotal > best) {
+      setBest(newTotal);
+      localStorage.setItem('blast-best', String(newTotal));
+    }
+    if (r.won && levelIdx + 2 > unlocked) {
+      const u = Math.min(LEVELS.length, levelIdx + 2);
+      setUnlocked(u);
+      localStorage.setItem('blast-unlocked', String(u));
+    }
+    const body = JSON.stringify({ stats: r.stats, won: r.won, level: level.n, settings });
+    // AI coach (RAG over the playbook) and AI director (difficulty for the next attempt) run in parallel.
+    const [c, d] = await Promise.allSettled([
+      fetch('/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).then((x) => x.json()),
+      fetch('/api/director', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).then((x) => x.json()),
+    ]);
+    setCoach(c.status === 'fulfilled' ? c.value : { tip: 'Coach is offline. Stay near the middle and keep moving!' });
+    if (d.status === 'fulfilled' && d.value.settings) {
+      setSettings(d.value.settings);
+      setDirector({ message: d.value.message, source: d.value.source });
+    }
+  }
+
   function nextLevel() {
     setLevelIdx((i) => i + 1);
     setScreen('briefing');
   }
+
   function retryLevel() {
-    setScore(scoreAtStart);
-    setStrikes(0);
+    setTotal(scoreBefore);
+    setLives(START_LIVES);
     setScreen('briefing');
   }
-  function lose(reason) {
-    setEndReason(reason);
-    saveBest(score);
-    setScreen('gameOver');
-  }
-  function winLevel(finalBomb) {
-    const modulePts = Object.keys(finalBomb).length * 100;
-    const timePts = timeRef.current * 2;
-    const msgPts = Math.max(0, 10 - msgsUsed) * 10;
-    const total = (modulePts + timePts + msgPts) * level.mult;
-    setLevelScore({ modulePts, timePts, msgPts, mult: level.mult, total });
-    const newScore = score + total;
-    setScore(newScore);
-    unlock(Math.min(LEVELS.length, levelIdx + 2));
-    if (levelIdx === LEVELS.length - 1) {
-      saveBest(newScore);
-      setScreen('victory');
-    } else {
-      setScreen('levelWon');
-    }
-  }
-  function addStrike(reason) {
-    const s = strikes + 1;
-    setStrikes(s);
-    flashIt('strike');
-    sys(`STRIKE ${s}/${STRIKES_MAX}: ${reason}`);
-    if (s >= STRIKES_MAX) lose('Three strikes. The bomb exploded.');
-  }
-  function updateModule(name, patch, doneMsg) {
-    const nb = { ...bomb, [name]: { ...bomb[name], ...patch } };
-    setBomb(nb);
-    if (patch.solved) {
-      flashIt('good');
-      sys(doneMsg);
-      if (bombSolved(nb)) winLevel(nb);
-    }
+
+  if (screen === 'playing') {
+    return <GameView key={runId} level={level} settings={settings} lives={lives} onEnd={handleEnd} onQuit={() => setScreen('welcome')} />;
   }
 
-  // ---------- module actions (the rule engine in lib/bomb.js decides right or wrong) ----------
-  function cutWire(i) {
-    const w = bomb.wires;
-    if (w.solved || w.cut.includes(i)) return;
-    const cut = [...w.cut, i];
-    if (i === w.solution) updateModule('wires', { cut, solved: true }, 'Wires module defused.');
-    else {
-      updateModule('wires', { cut });
-      addStrike(`Wire ${i + 1} was the wrong wire.`);
-    }
-  }
-  function pressButton(kind) {
-    const b = bomb.button;
-    if (b.solved || b.holding) return;
-    if (kind !== b.solution) {
-      addStrike(kind === 'hold' ? 'That button needed a quick press.' : 'That button needed to be held.');
-      return;
-    }
-    if (kind === 'press') updateModule('button', { solved: true }, 'Button module defused.');
-    else updateModule('button', { holding: true });
-  }
-  function releaseButton() {
-    const b = bomb.button;
-    if (fmt(timeRef.current).includes(releaseDigit(b.strip))) {
-      updateModule('button', { holding: false, solved: true }, 'Button module defused.');
-    } else {
-      updateModule('button', { holding: false });
-      addStrike('Released at the wrong time.');
-    }
-  }
-  function pressSymbol(s) {
-    const k = bomb.keypad;
-    if (k.solved || k.pressed.includes(s)) return;
-    if (s === k.solution[k.pressed.length]) {
-      const pressed = [...k.pressed, s];
-      updateModule('keypad', { pressed, solved: pressed.length === 4 }, 'Keypad module defused.');
-    } else {
-      updateModule('keypad', { pressed: [] });
-      addStrike('Wrong symbol order. Keypad reset.');
-    }
-  }
-
-  // ---------- talking to the AI expert ----------
-  async function send() {
-    const msg = input.trim();
-    if (!msg || waiting) return;
-    if (level.msgLimit && msgsUsed >= level.msgLimit) {
-      sys('No radio calls left. You are on your own.');
-      return;
-    }
-    const history = chat.filter((c) => c.role !== 'system').map((c) => ({ role: c.role === 'user' ? 'user' : 'model', text: c.text }));
-    setChat((c) => [...c, { role: 'user', text: msg }]);
-    setInput('');
-    setMsgsUsed((m) => m + 1);
-    setWaiting(true);
-    try {
-      const r = await fetch('/api/expert', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: msg, history, persona: level.persona, modules: Object.keys(bomb) }),
-      });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.error || 'Radio error');
-      setChat((c) => [...c, { role: 'expert', text: data.reply, who: data.expert }]);
-      setLastRules(data.rules || []);
-    } catch (e) {
-      setChat((c) => [...c, { role: 'system', text: e.message }]);
-      setMsgsUsed((m) => Math.max(0, m - 1));
-    } finally {
-      setWaiting(false);
-    }
-  }
-  function openRules() {
-    if (!lastRules.length) {
-      sys('Ask the expert something first, then you can check the rule they used.');
-      return;
-    }
-    setTimeLeft((t) => {
-      const n = Math.max(0, t - 5);
-      timeRef.current = n;
-      return n;
-    });
-    setShowRules(true);
-  }
-  const addChip = (w) => setInput((v) => (v ? v + ' ' : '') + w);
-
-  // ---------- screens ----------
-  if (screen === 'welcome') {
-    return (
-      <main className="app">
-        <div className="screen">
-          <h1>DEFUSE</h1>
-          <p className="tag">You can see the bomb. Your AI partner has the manual.</p>
+  return (
+    <main className="menu">
+      {screen === 'welcome' && (
+        <div className="panel">
+          <h1 className="logo">BLAST<span>ARENA</span></h1>
+          <p className="tag">Throw bombs. Throw punches. Knock the AI bots off the arena.</p>
           <div className="card">
-            <b>How to play</b>
+            <h3>How to play</h3>
             <ul>
-              <li>You see the bomb but you have <b>no manual</b>.</li>
-              <li>Your AI expert has the manual but <b>can't see the bomb</b>.</li>
-              <li>Describe what you see in the chat (type, or tap the word chips). The expert tells you what to do.</li>
-              <li>Tap wires to cut them, use the button, tap symbols in order.</li>
-              <li><b>3 strikes</b> for the whole run. Timer hits 0:00 = boom.</li>
-              <li>The timer pauses while the expert is replying.</li>
-              <li>3 levels. Each one is harder, and your expert changes. In level 3, the expert might lie.</li>
-              <li><b>Show rule</b> shows the manual text the expert used (costs 5 seconds).</li>
+              <li>You're a recruit at the Bomb Squad academy. Beat the AI bots in <b>3 arenas</b> to graduate.</li>
+              <li>Knock bots out by draining their health, or <b>throw them off the edge</b> (ring out).</li>
+              <li>You have <b>3 lives</b> for the whole run. Falling off or running out of health costs a life.</li>
+              <li>Clear every bot before the <b>timer</b> runs out.</li>
+              <li>Grab crates for power-ups: {Object.values(POWERUPS).map((p) => `${p.icon} ${p.label}`).join(', ')}.</li>
+              <li>Points for damage, knockouts, power-ups, time left and lives left. Beat your best score!</li>
             </ul>
           </div>
+          <div className="card two">
+            <div>
+              <h3>💻 Keyboard</h3>
+              <p><kbd>W A S D</kbd> / arrows: move<br /><kbd>Space</kbd> / <kbd>J</kbd>: throw bomb<br /><kbd>K</kbd> / <kbd>Shift</kbd>: punch<br /><kbd>P</kbd>: pause</p>
+            </div>
+            <div>
+              <h3>📱 Phone</h3>
+              <p>Left thumb: joystick to move<br />💣 button: throw bomb<br />👊 button: punch<br />Turn your phone sideways for a bigger view.</p>
+            </div>
+          </div>
           <div className="card">
-            <b>Scoring</b>
+            <h3>🤖 The AI in this game</h3>
             <ul>
-              <li>100 points per module + 2 per second left + a bonus for using fewer messages.</li>
-              <li>Level 2 counts double, level 3 triple.</li>
+              <li><b>AI bots</b> chase you, aim ahead of where you're running, dodge bombs, grab power-ups and avoid the edge.</li>
+              <li><b>AI director</b> watches how you play and tunes the bots' aim, speed and aggression for the next level.</li>
+              <li><b>AI coach</b> reads your stats, finds the right advice in a strategy playbook (RAG) and gives you a tip after every level.</li>
             </ul>
           </div>
-          <p className="muted">Best score on this phone: {best}</p>
-          <button className="btn" onClick={() => startRun(0)}>Start mission</button>
+          <p className="muted">Best score on this device: <b>{best}</b></p>
+          <button className="btn" onClick={() => startRun(0)}>▶ Start</button>
           {unlocked > 1 && (
             <div className="row">
               {LEVELS.slice(0, unlocked).map((l, i) => (
-                <button key={l.name} className="btn secondary" onClick={() => startRun(i)}>Level {i + 1}</button>
+                <button key={l.name} className="btn secondary" onClick={() => startRun(i)}>Level {i + 1}: {l.name}</button>
               ))}
             </div>
           )}
         </div>
-      </main>
-    );
-  }
+      )}
 
-  if (screen === 'briefing') {
-    return (
-      <main className="app">
-        <div className="screen">
-          <p className="muted">LEVEL {levelIdx + 1} OF {LEVELS.length}</p>
+      {screen === 'briefing' && (
+        <div className="panel">
+          <p className="muted">LEVEL {level.n} OF {LEVELS.length}</p>
           <h2>{level.name}</h2>
-          <div className="card">{level.briefing}</div>
+          <div className="card">{level.story}</div>
           <div className="card">
-            Timer: <b>{fmt(level.time)}</b><br />
-            Expert: <b>{level.expert}</b><br />
-            Modules: <b>{level.modules.join(', ')}</b><br />
-            {level.msgLimit ? <>Radio calls: <b>{level.msgLimit}</b><br /></> : null}
-            Strikes left: <b>{STRIKES_MAX - strikes}</b>
-          </div>
-          <button className="btn" onClick={beginLevel}>Start the clock</button>
-        </div>
-      </main>
-    );
-  }
-
-  if (screen === 'levelWon') {
-    return (
-      <main className="app">
-        <div className="screen">
-          <h2>Bomb defused ✓</h2>
-          <div className="card">
-            Modules: {levelScore.modulePts}<br />
-            Time bonus: {levelScore.timePts}<br />
-            Message bonus: {levelScore.msgPts}<br />
-            Level multiplier: ×{levelScore.mult}<br />
-            <b>Level score: {levelScore.total}</b>
-          </div>
-          <p className="big">Total: {score}</p>
-          <button className="btn" onClick={nextLevel}>Next mission</button>
-        </div>
-      </main>
-    );
-  }
-
-  if (screen === 'gameOver' || screen === 'victory') {
-    const won = screen === 'victory';
-    return (
-      <main className="app">
-        <div className="screen">
-          <h1 style={{ color: won ? '#2fbf71' : '#ff5a36' }}>{won ? 'YOU WIN' : 'BOOM'}</h1>
-          <p className="tag">{won ? 'All three bombs defused. The city is safe.' : endReason}</p>
-          <p className="big">Score: {score}</p>
-          <p className="muted">Best on this phone: {Math.max(best, score)}</p>
-          {!won && <button className="btn" onClick={retryLevel}>Retry this level</button>}
-          <button className={won ? 'btn' : 'btn secondary'} onClick={() => startRun(0)}>Play again from level 1</button>
-          <button className="btn secondary" onClick={() => setScreen('welcome')}>Home</button>
-        </div>
-      </main>
-    );
-  }
-
-  // ---------- playing ----------
-  const chips = levelIdx === 0 ? CHIPS_FULL : CHIPS_FEW;
-  const callsLeft = level.msgLimit ? level.msgLimit - msgsUsed : null;
-  return (
-    <main className={`app ${flash}`}>
-      <div className="hud">
-        <div>
-          <div className="muted">L{levelIdx + 1} · {level.name}</div>
-          <div>Score {score}</div>
-        </div>
-        <div className={`timer ${waiting ? 'paused' : ''}`}>{fmt(timeLeft)}</div>
-        <div className="strikes" title="strikes">
-          {Array.from({ length: STRIKES_MAX }, (_, i) => (i < strikes ? '❌' : '⚪')).join('')}
-        </div>
-      </div>
-
-      <div className="bomb">
-        {bomb.wires && (
-          <div className={`module ${bomb.wires.solved ? 'solved' : ''}`}>
-            <h3>WIRES <span className={`led ${bomb.wires.solved ? 'on' : ''}`} /></h3>
-            {bomb.wires.colors.map((c, i) => {
-              const isCut = bomb.wires.cut.includes(i);
-              return (
-                <button key={i} className={`wire ${isCut ? 'cutwire' : ''}`} onClick={() => cutWire(i)} aria-label={`wire ${i + 1}`}>
-                  <span className="num">{i + 1}</span>
-                  <span className={`bar c-${c} ${isCut ? 'cut' : ''}`} />
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {bomb.button && (
-          <div className={`module ${bomb.button.solved ? 'solved' : ''}`}>
-            <h3>BUTTON <span className={`led ${bomb.button.solved ? 'on' : ''}`} /></h3>
-            <div className="btnmod">
-              <div className={`bigbutton c-${bomb.button.color}`}>{bomb.button.label}</div>
-              <div className="btnactions">
-                {bomb.button.holding ? (
-                  <>
-                    <div className={`strip c-${bomb.button.strip}`} />
-                    <span className="muted">Holding… a light strip is glowing.</span>
-                    <button onClick={releaseButton}>Release</button>
-                  </>
-                ) : (
-                  <>
-                    <button onClick={() => pressButton('press')} disabled={bomb.button.solved}>Quick press</button>
-                    <button onClick={() => pressButton('hold')} disabled={bomb.button.solved}>Press &amp; hold</button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {bomb.keypad && (
-          <div className={`module ${bomb.keypad.solved ? 'solved' : ''}`}>
-            <h3>SYMBOLS <span className={`led ${bomb.keypad.solved ? 'on' : ''}`} /></h3>
-            <div className="keypad">
-              {bomb.keypad.symbols.map((s) => (
-                <button key={s} className={`key ${bomb.keypad.pressed.includes(s) ? 'pressed' : ''}`} onClick={() => pressSymbol(s)}>
-                  {SYMBOLS[s]}
-                </button>
+            <h3>Opponents</h3>
+            <div className="bots">
+              {level.bots.map((b) => (
+                <div key={b.name} className="bot">
+                  <span className="dot" style={{ background: BOT_TYPES[b.type].color }} />
+                  <b>{b.name}</b> <span className="muted">{BOT_TYPES[b.type].label}</span>
+                </div>
               ))}
             </div>
+            <p className="muted">Time: {Math.floor(level.time / 60)}:{String(level.time % 60).padStart(2, '0')} · Lives: {'❤️'.repeat(lives)}</p>
           </div>
-        )}
-      </div>
-
-      <div className="chat">
-        <div className="msgs">
-          {chat.map((m, i) => (
-            <div key={i} className={`msg ${m.role}`}>
-              {m.role === 'expert' && <b>{m.who || level.expert}</b>}
-              {m.text}
+          {director && (
+            <div className="card ai">
+              <h3>🤖 AI director</h3>
+              <p>{director.message}</p>
+              <p className="muted small">
+                Bot aim {Math.round(settings.botAccuracy * 100)}% · aggression {Math.round(settings.botAggression * 100)}% · speed ×{settings.botSpeed.toFixed(2)} · reaction {settings.reaction.toFixed(2)}s · crate every {Math.round(settings.powerupEvery)}s
+                {director.source === 'rules' ? ' · (rule mode, Gemini offline)' : ''}
+              </p>
             </div>
-          ))}
-          {waiting && <div className="msg system">📻 {level.expert} is checking the manual… (timer paused)</div>}
-          <div ref={msgsEnd} />
+          )}
+          <button className="btn" onClick={play}>Fight!</button>
+          <button className="btn secondary" onClick={() => setScreen('welcome')}>Home</button>
         </div>
-        <div className="chips">
-          {chips.map((c) => (
-            <button key={c} className="chip" onClick={() => addChip(c)}>{c}</button>
-          ))}
-        </div>
-        <form className="inputrow" onSubmit={(e) => { e.preventDefault(); send(); }}>
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={callsLeft !== null ? `Describe what you see (${callsLeft} calls left)` : 'Describe what you see…'}
-            enterKeyHint="send"
-          />
-          <button type="submit" disabled={waiting}>Send</button>
-          <button type="button" className="rule" onClick={openRules}>Show rule</button>
-        </form>
-      </div>
+      )}
 
-      {showRules && (
-        <div className="overlay" onClick={() => setShowRules(false)}>
-          <div className="sheet" onClick={(e) => e.stopPropagation()}>
-            <h3>Manual sections the expert used</h3>
-            <p className="muted">Straight from the manual, not from the AI. Check the expert's advice against this.</p>
-            {lastRules.map((r) => (
-              <div key={r.id} className="ruletext"><b>{r.title}</b><br />{r.text}</div>
-            ))}
-            <button className="btn" style={{ width: '100%' }} onClick={() => setShowRules(false)}>Back to the bomb</button>
-          </div>
+      {screen === 'result' && result && (
+        <div className="panel">
+          {(() => {
+            const last = levelIdx === LEVELS.length - 1;
+            const victory = result.won && last;
+            return (
+              <>
+                <h1 className="logo" style={{ color: result.won ? '#2ecc71' : '#ff6b6b' }}>
+                  {victory ? 'GRADUATED!' : result.won ? 'LEVEL CLEAR' : 'DEFEATED'}
+                </h1>
+                <p className="tag">{victory ? 'You beat every arena. Welcome to the Bomb Squad.' : result.reason}</p>
+                <div className="card stats">
+                  <div><span>Bots knocked out</span><b>{result.stats.kos}</b></div>
+                  <div><span>Damage dealt</span><b>{result.stats.damageDealt}</b></div>
+                  <div><span>Bomb hits / thrown</span><b>{result.stats.bombHits} / {result.stats.bombsThrown}</b></div>
+                  <div><span>Punch hits</span><b>{result.stats.punchHits}</b></div>
+                  <div><span>Falls</span><b>{result.stats.falls}</b></div>
+                  <div><span>Power-ups</span><b>{result.stats.powerups}</b></div>
+                  {result.won && <div><span>Time bonus</span><b>+{result.timeBonus}</b></div>}
+                  {result.won && <div><span>Lives bonus</span><b>+{result.livesBonus}</b></div>}
+                  <div className="totalrow"><span>Level score</span><b>{result.score}</b></div>
+                  <div className="totalrow"><span>Total score</span><b>{total}</b></div>
+                </div>
+                <div className="card ai">
+                  <h3>🧠 AI coach</h3>
+                  {coach?.loading ? <p className="muted">Reading your stats…</p> : (
+                    <>
+                      <p>{coach?.tip}</p>
+                      {coach?.sources?.length > 0 && <p className="muted small">From the playbook: {coach.sources.join(' · ')}{coach.source === 'playbook' ? ' (Gemini offline, showing playbook text)' : ''}</p>}
+                    </>
+                  )}
+                </div>
+                <p className="muted">Best score: <b>{Math.max(best, total)}</b></p>
+                {result.won && !last && <button className="btn" onClick={nextLevel}>Next level →</button>}
+                {!result.won && <button className="btn" onClick={retryLevel}>Retry level</button>}
+                <button className={victory ? 'btn' : 'btn secondary'} onClick={() => startRun(0)}>{victory ? 'Play again' : 'Restart from level 1'}</button>
+                <button className="btn secondary" onClick={() => setScreen('welcome')}>Home</button>
+              </>
+            );
+          })()}
         </div>
+      )}
+    </main>
+  );
+}
+
+function GameView({ level, settings, lives, onEnd, onQuit }) {
+  const canvasRef = useRef(null);
+  const engRef = useRef(null);
+  const knobRef = useRef(null);
+  const baseRef = useRef(null);
+  const joyPointer = useRef(null);
+  const [paused, setPaused] = useState(false);
+  const [touch, setTouch] = useState(false);
+
+  function togglePause() {
+    const e = engRef.current;
+    if (!e || e.over) return;
+    e.setPaused(!e.paused);
+    setPaused(e.paused);
+  }
+
+  useEffect(() => {
+    setTouch(window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+    const eng = new Engine(canvasRef.current, { level, settings, lives, onEnd, onPause: togglePause });
+    engRef.current = eng;
+    eng.start();
+    return () => eng.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function joyMove(e) {
+    if (joyPointer.current !== e.pointerId) return;
+    const rect = baseRef.current.getBoundingClientRect();
+    const R = rect.width / 2;
+    let dx = e.clientX - (rect.left + R);
+    let dy = e.clientY - (rect.top + R);
+    const l = Math.hypot(dx, dy);
+    if (l > R) { dx = (dx / l) * R; dy = (dy / l) * R; }
+    knobRef.current.style.transform = `translate(${dx}px, ${dy}px)`;
+    const eng = engRef.current;
+    eng.input.mx = dx / R;
+    eng.input.my = dy / R;
+  }
+  function joyDown(e) {
+    joyPointer.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    joyMove(e);
+  }
+  function joyUp(e) {
+    if (joyPointer.current !== e.pointerId) return;
+    joyPointer.current = null;
+    knobRef.current.style.transform = 'translate(0,0)';
+    engRef.current.input.mx = 0;
+    engRef.current.input.my = 0;
+  }
+  const press = (key) => (e) => {
+    e.preventDefault();
+    engRef.current.input[key] = true;
+  };
+
+  return (
+    <main className="game">
+      <canvas ref={canvasRef} className="canvas" />
+      <button className="pausebtn" onClick={togglePause} aria-label="pause">{paused ? '▶' : '⏸'}</button>
+      {paused && (
+        <div className="pausemenu">
+          <button className="btn" onClick={togglePause}>Resume</button>
+          <button className="btn secondary" onClick={onQuit}>Quit to menu</button>
+        </div>
+      )}
+      {touch ? (
+        <>
+          <div className="joy" ref={baseRef} onPointerDown={joyDown} onPointerMove={joyMove} onPointerUp={joyUp} onPointerCancel={joyUp}>
+            <div className="knob" ref={knobRef} />
+          </div>
+          <div className="actions">
+            <button className="act punch" onPointerDown={press('punch')}>👊</button>
+            <button className="act bomb" onPointerDown={press('bomb')}>💣</button>
+          </div>
+        </>
+      ) : (
+        <div className="keyhint">Move: WASD / arrows · Bomb: Space or J · Punch: K or Shift · Pause: P</div>
       )}
     </main>
   );

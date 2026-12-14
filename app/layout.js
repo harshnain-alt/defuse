@@ -1,15 +1,15 @@
 import './globals.css';
 
 export const metadata = {
-  title: 'DEFUSE: AI bomb squad',
-  description: 'You can see the bomb. Your AI partner has the manual.',
+  title: 'BLAST ARENA: AI bomb brawler',
+  description: 'Throw bombs, throw punches, knock the AI bots off the arena.',
 };
 
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
-  themeColor: '#111418',
+  themeColor: '#0a0f1f',
 };
 
 export default function RootLayout({ children }) {
