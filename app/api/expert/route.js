@@ -67,13 +67,30 @@ async function embed(texts) {
   return res.embeddings.map((e) => e.values);
 }
 
-// Backup retrieval if embeddings fail: count shared words.
+// Backup retrieval if embeddings fail or there is no key: count shared words.
+const NUMBER_WORDS = { three: '3', four: '4', five: '5', six: '6' };
+const STOP = new Set(['and', 'the', 'see', 'there', 'are', 'what', 'have', 'has', 'with', 'this', 'that', 'its', 'one', 'can', 'you', 'they', 'then', 'now', 'next', 'modules', 'module']);
 function keywordScore(query, section) {
-  const words = new Set(query.toLowerCase().match(/[a-z]+/g) || []);
-  const text = (section.title + ' ' + section.text).toLowerCase();
+  const words = new Set(
+    (query.toLowerCase().match(/[a-z0-9]+/g) || []).map((w) => NUMBER_WORDS[w] || w),
+  );
+  const title = section.title.toLowerCase();
+  const text = (title + ' ' + section.text).toLowerCase();
   let s = 0;
-  for (const w of words) if (w.length > 2 && text.includes(w)) s++;
+  for (const w of words) {
+    if (/^[3-6]$/.test(w)) {
+      if (title.includes(`exactly ${w}`)) s += 3; // "4 wires" should find the 4-wire section
+    } else if (w.length > 2 && !STOP.has(w) && text.includes(w)) {
+      s += title.includes(w) ? 2 : 1;
+    }
+  }
   return s;
+}
+
+function keywordRetrieve(query, k) {
+  return MANUAL.map((m) => ({ ...m, score: keywordScore(query, m) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, k);
 }
 
 async function retrieve(query) {
@@ -85,19 +102,25 @@ async function retrieve(query) {
       .slice(0, TOP_K);
   } catch (err) {
     console.error('Embedding failed, using keyword retrieval:', err?.message);
-    return MANUAL.map((m) => ({ ...m, score: keywordScore(query, m) }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, TOP_K);
+    return keywordRetrieve(query, TOP_K);
   }
 }
 
 export async function POST(req) {
-  if (!client()) {
-    return Response.json({ error: 'The expert is offline: GEMINI_API_KEY is not set on the server.' }, { status: 500 });
-  }
   try {
     const { message, history = [], persona = 'veteran', modules = [] } = await req.json();
     if (!message || typeof message !== 'string') return Response.json({ error: 'Empty message' }, { status: 400 });
+
+    // No Gemini key yet: "radio down" mode. Same retrieval idea, but the player reads the raw manual.
+    if (!client()) {
+      const sections = keywordRetrieve(`${message}\nmodules: ${modules.join(', ')}`, 2);
+      return Response.json({
+        reply: `📻 Radio is down, so here's the closest page of the manual. ${sections[0].title}: ${sections[0].text}`,
+        expert: 'Manual (offline)',
+        offline: true,
+        rules: sections.map(({ id, title, text }) => ({ id, title, text })),
+      });
+    }
 
     const p = PERSONAS[persona] || PERSONAS.veteran;
     const lie = persona === 'mole' && Math.random() < 0.3;

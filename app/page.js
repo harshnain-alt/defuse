@@ -224,7 +224,7 @@ export default function Game() {
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || 'Radio error');
-      setChat((c) => [...c, { role: 'expert', text: data.reply }]);
+      setChat((c) => [...c, { role: 'expert', text: data.reply, who: data.expert }]);
       setLastRules(data.rules || []);
     } catch (e) {
       setChat((c) => [...c, { role: 'system', text: e.message }]);
@@ -417,7 +417,7 @@ export default function Game() {
         <div className="msgs">
           {chat.map((m, i) => (
             <div key={i} className={`msg ${m.role}`}>
-              {m.role === 'expert' && <b>{level.expert}</b>}
+              {m.role === 'expert' && <b>{m.who || level.expert}</b>}
               {m.text}
             </div>
           ))}
