@@ -40,6 +40,10 @@ export function HeroScene({ name = 'YOU' }) {
     let raf;
     const ramp = (t, a, b) => Math.max(0, Math.min(1, (t - a) / (b - a)));
     const ease = (k) => k * k * (3 - 2 * k);
+    const LOOP = 3.2;
+    // A close-cropped action loop with the real fighter art. Frame 0 is the poster: Rusty fully wound up,
+    // shoulder dipped; the recruit planted near the lip; Pinky's bomb already in the air behind them.
+    // Then Rusty commits, the recruit pivots out on the lead foot, the swing whiffs, and Rusty winds up again.
     const frame = () => {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const cw = c.clientWidth;
@@ -49,47 +53,62 @@ export function HeroScene({ name = 'YOU' }) {
         c.width = Math.round(cw * dpr);
         c.height = Math.round(ch * dpr);
       }
-      const T = reduced ? 1.9 : ((performance.now() - t0) / 1000) % 3.6;
+      const T = reduced ? 0 : ((performance.now() - t0) / 1000) % LOOP;
       const clock = reduced ? 0 : (performance.now() - t0) / 1000;
       drawBackdrop(ctx, THEMES.yard, 'yard', cw, ch, dpr, clock, reduced);
-      const s = Math.min(cw / 480, ch / 255);
-      ctx.setTransform(dpr * s, 0, 0, dpr * s, (dpr * cw) / 2, dpr * ch * 0.64);
+      // Camera: tight on the left lip of the court, fighters big in frame.
+      const s = Math.min(cw / 330, ch / 175);
+      ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * cw * 0.5 + dpr * s * 110, dpr * ch * 0.62);
       drawArena(ctx, THEMES.yard, 'yard', plat, clock, s, 1, reduced);
 
-      // Poses
-      const rustyUp = ease(ramp(T, 0.5, 1.1)) * (1 - ease(ramp(T, 2.3, 2.8)));
-      const pinkyUp = ease(ramp(T, 1.1, 1.9)) * (1 - ease(ramp(T, 3.0, 3.5)));
-      const ready = ease(ramp(T, 0.2, 0.7));
+      const swing = ease(ramp(T, 0.55, 0.75)); // Rusty commits
+      const wind = T < 0.55 ? 1 : 1 - ease(ramp(T, 0.55, 0.62)) + ease(ramp(T, 1.9, LOOP)); // and winds up again
+      const pivot = ease(ramp(T, 0.5, 0.8)) * (1 - ease(ramp(T, 2.2, LOOP))); // recruit's sidestep
+      const r = 22;
+      // Pinky's bomb: one arc across the back of the court each loop, from her hand toward the far side.
+      const bk = ((T + 0.9) % LOOP) / LOOP;
+      const bx = -20 - 190 * bk;
+      const by = -62 + 10 * bk - Math.sin(Math.PI * bk) * 70;
+      const recX = -200 + pivot * 22;
+      const recY = 8 - pivot * 20;
       const cast = [
-        { kind: 'pinky', x: 150, y: 28 },
-        { kind: 'rusty', x: 40, y: -18 },
-        { kind: 'recruit', x: -145, y: 12 },
+        { kind: 'bomber', x: -10, y: -56, draw: () => drawCharacter(ctx, 'bomber', r * 1.32, { face: { x: -1, y: 0.1 }, t: clock + 6, throwK: bk < 0.2 ? bk / 0.2 : null, windup: bk > 0.75 ? (bk - 0.75) * 4 : 0, hold: bk > 0.75, reduced, px: 1 / s }) },
+        { kind: 'grunt', x: -95, y: 0, draw: () => drawCharacter(ctx, 'grunt', r * 1.36, { face: { x: -1, y: 0.08 }, t: clock + 3, windup: swing > 0 && swing < 1 ? 0 : wind, swing: swing > 0 && T < 1.2 ? 0.35 + 0.65 * swing : null, reduced, px: 1 / s }) },
+        { kind: 'recruit', x: recX, y: recY, draw: () => drawCharacter(ctx, 'recruit', r * 1.3, { face: { x: 1, y: 0.1 }, t: clock, lean: pivot > 0.05 && pivot < 0.95 ? -0.9 : 0, plant: Math.sin(Math.PI * pivot), move: { x: 0, y: -pivot * 0.6 }, marker: true, reduced, px: 1 / s }) },
       ].sort((a, b) => a.y - b.y);
+      // Bomb shadow on the floor and the bomb itself, behind the front pair.
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.beginPath(); ctx.ellipse(bx, -62 + 10 * bk + 8, 8, 3, 0, 0, Math.PI * 2); ctx.fill();
       for (const f of cast) {
-        const r = 22;
         ctx.fillStyle = 'rgba(0,0,0,0.28)';
         ctx.beginPath();
-        ctx.ellipse(f.x + 4, f.y + r * 0.9, r * 1.05, r * 0.42, 0, 0, Math.PI * 2);
+        ctx.ellipse(f.x + 3, f.y + r * 0.9, r * 1.05, r * 0.42, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.save();
-        ctx.translate(f.x, f.y);
-        if (f.kind === 'recruit') {
-          // Ready stance: a small step forward and a lean toward the opponents.
-          ctx.translate(ready * 8, 0);
-          drawCharacter(ctx, 'recruit', r, { face: { x: 1, y: 0.25 }, t: clock, move: { x: 0.35 * ready * (T < 0.7 ? 1 : 0.4), y: 0 }, marker: true, reduced, px: 1 / s });
-        } else if (f.kind === 'rusty') {
-          drawCharacter(ctx, 'grunt', r, { face: { x: -1, y: 0.15 }, t: clock + 3, windup: rustyUp, reduced, px: 1 / s });
-        } else {
-          drawCharacter(ctx, 'bomber', 20, { face: { x: -1, y: -0.1 }, t: clock + 6, windup: pinkyUp, hold: pinkyUp > 0.05, reduced, px: 1 / s });
-        }
+        ctx.translate(f.x, f.y - (r * 0.3 * 0.8));
+        f.draw();
         ctx.restore();
+        if (f.kind === 'bomber') {
+          ctx.fillStyle = '#1b1b1b';
+          ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ffb347';
+          ctx.beginPath(); ctx.arc(bx + 4, by - 7, 2.5, 0, Math.PI * 2); ctx.fill();
+        }
       }
-      // Name tags
+      // The whiff: an air swish where the recruit was standing.
+      if (swing > 0 && T < 1.0) {
+        ctx.strokeStyle = `rgba(255,255,255,${0.8 * (1 - ramp(T, 0.7, 1.0))})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(-95, -4, 52, Math.PI - 0.6, Math.PI + 0.5);
+        ctx.stroke();
+      }
+      // Name tags: small, above the heads.
       ctx.textAlign = 'center';
-      ctx.font = `800 ${12 / s}px system-ui, sans-serif`;
+      ctx.font = `800 ${11 / s}px system-ui, sans-serif`;
       ctx.lineWidth = 3 / s;
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      for (const [t, x, y, col] of [[nameRef.current, -145 + ready * 8, -32, '#55efc4'], ['Rusty', 40, -58, '#fff'], ['Pinky', 150, -14, '#fff']]) {
+      for (const [t, x, y, col] of [[nameRef.current, recX, recY - 44, '#55efc4'], ['Rusty', -95, -46, '#fff'], ['Pinky', -10, -104, '#fff']]) {
         ctx.strokeText(t, x, y);
         ctx.fillStyle = col;
         ctx.fillText(t, x, y);

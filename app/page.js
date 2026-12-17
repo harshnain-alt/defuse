@@ -585,6 +585,21 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
   const [paused, setPaused] = useState(false);
   const [prac, setPrac] = useState(null);
   const [showAI, setShowAI] = useState(false);
+  // The corner key guide fades once you have moved, thrown and punched; the full list stays in pause.
+  const [keysDone, setKeysDone] = useState(false);
+  useEffect(() => {
+    if (practice) return undefined;
+    const seen = new Set();
+    const kinds = { KeyW: 'move', KeyA: 'move', KeyS: 'move', KeyD: 'move', ArrowUp: 'move', ArrowDown: 'move', ArrowLeft: 'move', ArrowRight: 'move', Space: 'bomb', KeyJ: 'bomb', KeyK: 'punch', ShiftLeft: 'punch', ShiftRight: 'punch' };
+    const onKey = (e) => {
+      const k = kinds[e.code];
+      if (!k) return;
+      seen.add(k);
+      if (seen.size === 3) { setKeysDone(true); window.removeEventListener('keydown', onKey); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [practice]);
   const reported = useRef(false);
   const probeRef = useRef(null);
   const promptPaused = useRef(false);
@@ -606,6 +621,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
     const lv = practice ? LEVELS[0] : level;
     const eng = new Engine(canvasRef.current, {
       level: lv, settings, lives, onEnd, input, practice, onPractice: setPrac, lab, playerName,
+      hideNames: new URLSearchParams(window.location.search).get('names') === 'off', // review: ?names=off
       onEvent: (name) => audio.play(name),
     });
     engRef.current = eng;
@@ -780,6 +796,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
           {lab && <button className="btn secondary" onClick={onRestart}>Restart this run</button>}
           {lab && <button className="btn secondary" onClick={() => { const e = engRef.current; setPause(false); e?.finish(false, 'Ended early.'); }}>End run, compare</button>}
           <button className="btn secondary" onClick={onQuit}>{lab ? 'Back to AI Lab' : 'Quit to menu'}</button>
+          <div className="pausecontrols"><ControlsFor device={dev.device} c={c} /></div>
         </div>
       )}
 
@@ -795,7 +812,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
         </>
       ) : (
         !practice && (
-          <div className="keyhint">
+          <div className={`keyhint${keysDone ? ' used' : ''}`}>
             {dev.device === 'keyboard' ? (
               <><span>Move: WASD / arrows</span><span>Bomb: Space / J</span><span>Punch: K / Shift</span><span>Pause: P · Mute: M</span></>
             ) : (
