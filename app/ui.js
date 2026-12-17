@@ -22,8 +22,15 @@ export function Portrait({ kind, pose = 'idle', face }) {
 
 // Landing page hero: the teal recruit faces Rusty and Pinky on the front edge of the Training Yard.
 // A 3.6 s loop: Rusty raises a glove, Pinky winds up a throw, the recruit settles into a ready stance.
-export function HeroScene() {
+export function HeroScene({ name = 'YOU' }) {
   const ref = useRef(null);
+  const nameRef = useRef(name);
+  const frameRef = useRef(null);
+  nameRef.current = name;
+  // Live preview of the chosen name on the recruit's nameplate (redrawn at once when motion is reduced).
+  useEffect(() => {
+    frameRef.current?.();
+  }, [name]);
   useEffect(() => {
     const c = ref.current;
     const ctx = c.getContext('2d');
@@ -82,7 +89,7 @@ export function HeroScene() {
       ctx.font = `800 ${12 / s}px system-ui, sans-serif`;
       ctx.lineWidth = 3 / s;
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      for (const [t, x, y, col] of [['YOU', -145 + ready * 8, -32, '#55efc4'], ['Rusty', 40, -58, '#fff'], ['Pinky', 150, -14, '#fff']]) {
+      for (const [t, x, y, col] of [[nameRef.current, -145 + ready * 8, -32, '#55efc4'], ['Rusty', 40, -58, '#fff'], ['Pinky', 150, -14, '#fff']]) {
         ctx.strokeText(t, x, y);
         ctx.fillStyle = col;
         ctx.fillText(t, x, y);
@@ -90,6 +97,7 @@ export function HeroScene() {
       if (!reduced) raf = requestAnimationFrame(frame);
     };
     frame();
+    frameRef.current = () => { if (reduced) frame(); };
     const onResize = () => { if (reduced) frame(); };
     window.addEventListener('resize', onResize);
     return () => {

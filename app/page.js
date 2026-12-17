@@ -4,12 +4,46 @@ import { useEffect, useRef, useState } from 'react';
 import { Engine } from '@/lib/game/engine';
 import { InputManager, controls } from '@/lib/game/input';
 import { PRACTICE_STEPS } from '@/lib/game/practice';
-import { LEVELS, START_SETTINGS, BOT_TYPES, POWERUPS } from '@/lib/game/config';
+import { LEVELS, BOT_TYPES, POWERUPS } from '@/lib/game/config';
+import { settingsFor, applyRound, describeRecord, ZERO } from '@/lib/game/director';
+import { cleanName, loadName, saveName, DEFAULT_NAME, NAME_MAX, graphemes } from '@/lib/game/name';
+import { AIReport, LabCompare } from './ai-panels';
 import { audio } from '@/lib/game/audio';
 import { themeFor } from '@/lib/game/arenas';
 import { Portrait, HeroScene, MuteButton, FullscreenButton, RotatePrompt, useLandscapePrompt } from './ui';
 
 const START_LIVES = 3;
+const LAB = { seed: 4242, time: 30 };
+
+function readJSON(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+// Round facts for the coach: counted events only. The player's name is never included.
+function coachFacts(r, level) {
+  const st = r.stats;
+  const f = r.facts;
+  return {
+    level: level.n, theme: level.theme, opponents: [...new Set(level.bots.map((b) => b.type))], won: r.won,
+    elapsed: f.elapsed, livesLost: st.livesLost, lostAtEdge: st.falls, lostToBlasts: st.deathsByBomb, lostToPunches: st.deathsByPunch,
+    edgeLossAfterThrow: f.edgeLossAfterThrow, throws: st.bombsThrown, throwHits: st.bombHits, playerBombsBlocked: f.playerBombsBlocked,
+    coverSaves: f.coverSaves, rushes: f.rushes, retreats: f.retreats, repositions: f.repositions, angles: f.angles, flanks: f.flanks,
+    stairsVisits: f.stairsVisits, laneTime: f.laneTime, flankTime: f.flankTime, pickups: st.powerups, punches: st.punches,
+    punchHits: st.punchHits, botBombHits: f.botBombHits, botPunchHits: f.botPunchHits, pressureTime: f.pressureTime,
+  };
+}
+
+// [BOMB] [PUNCH] [MOVE] in a coach tip become the player's own controls.
+function tipRenderer(c) {
+  return (tip) => String(tip || '').split(/(\[BOMB\]|\[PUNCH\]|\[MOVE\])/).map((part, i) => {
+    const k = { '[BOMB]': c.bomb, '[PUNCH]': c.punch, '[MOVE]': c.move }[part];
+    return k ? <kbd key={i}>{k}</kbd> : part;
+  });
+}
 const DEVICE_NAME = { keyboard: 'keyboard', touch: 'touch controls', gamepad: 'a controller' };
 const DEVICE_CHIP = { keyboard: '⌨️ Keyboard', touch: '📱 Touch', gamepad: '🎮 Controller' };
 const FAMILY_NAME = { xbox: 'Xbox-style', playstation: 'PlayStation-style', nintendo: 'Nintendo-style' };
@@ -28,8 +62,15 @@ export default function Home() {
   const [lives, setLives] = useState(START_LIVES);
   const [total, setTotal] = useState(0);
   const [scoreBefore, setScoreBefore] = useState(0);
-  const [settings, setSettings] = useState(START_SETTINGS);
-  const [director, setDirector] = useState(null);
+  const [dir, setDir] = useState({ offsets: ZERO, log: [] });
+  const [lastDirector, setLastDirector] = useState(null); // { record, earlier }
+  const [name, setName] = useState(DEFAULT_NAME);
+  const [nameDraft, setNameDraft] = useState('');
+  const [round, setRound] = useState({ key: 'r0', n: 0 });
+  const [labTraces, setLabTraces] = useState({});
+  const [labRun, setLabRun] = useState(null); // 'A' | 'B'
+  const [aiOpen, setAiOpen] = useState(false);
+  const applied = useRef(new Set());
   const [result, setResult] = useState(null);
   const [coach, setCoach] = useState(null);
   const [best, setBest] = useState(0);
@@ -44,6 +85,14 @@ export default function Home() {
     setBest(Number(localStorage.getItem('blast-best') || 0));
     setUnlocked(Number(localStorage.getItem('blast-unlocked') || 1));
     setPracticeDone(readPractice());
+    const n = loadName();
+    setName(n);
+    setNameDraft(n === DEFAULT_NAME ? '' : n);
+    setLabTraces(readJSON('blast-lab', {}));
+    const ld = readJSON('blast-director-last', null);
+    if (ld) setLastDirector({ record: ld, earlier: true });
+    const lc = readJSON('blast-coach-last', null);
+    if (lc) setCoach({ ...lc, earlier: true });
     const m = new InputManager();
     inputRef.current = m;
     m.attach();
@@ -66,7 +115,8 @@ export default function Home() {
     if (process.env.NODE_ENV !== 'production') window.__audio = audio; // dev-only handle for automated checks
     const unlock = (e) => {
       audio.unlock();
-      if (e.type === 'keydown' && e.code === 'KeyM' && !e.repeat) audio.setMuted(!audio.muted);
+      const typing = e.target?.tagName === 'INPUT' || e.target?.tagName === 'TEXTAREA';
+      if (e.type === 'keydown' && e.code === 'KeyM' && !e.repeat && !typing) audio.setMuted(!audio.muted);
     };
     const click = (e) => {
       if (e.target.closest?.('.btn')) audio.play('confirm');
@@ -86,13 +136,39 @@ export default function Home() {
 
   const rotate = useLandscapePrompt();
 
+  const settings = settingsFor(levelIdx, dir.offsets);
+
+  // The name box: whatever is typed is cleaned as you go; an empty box plays as Recruit.
+  function commitName(raw = nameDraft) {
+    const n = saveName(raw);
+    setName(n);
+    setNameDraft(n === DEFAULT_NAME ? '' : n);
+    return n;
+  }
+
   function startRun(i = 0) {
+    commitName();
     setLevelIdx(i);
     setLives(START_LIVES);
     setTotal(0);
-    setSettings(START_SETTINGS);
-    setDirector(null);
+    setDir({ offsets: ZERO, log: [] });
+    setRound({ key: `run${Date.now().toString(36)}`, n: 0 });
     setScreen('briefing');
+  }
+
+  function startLab(which) {
+    commitName();
+    setLabRun(which);
+    setRunId((n) => n + 1);
+    setScreen('labrun');
+  }
+
+  function labEnd(r) {
+    const tr = { recordedAt: Date.now(), seed: r.seed, facts: r.facts, stats: r.stats, log: r.aiLog };
+    const next = { ...labTraces, [labRun]: tr };
+    setLabTraces(next);
+    localStorage.setItem('blast-lab', JSON.stringify(next));
+    setScreen('lab');
   }
 
   function play() {
@@ -120,6 +196,9 @@ export default function Home() {
   }
 
   async function handleEnd(r) {
+    const roundNumber = round.n + 1;
+    const roundId = `${round.key}:${roundNumber}`;
+    setRound((x) => ({ ...x, n: roundNumber }));
     const newTotal = total + r.score;
     setResult(r);
     setTotal(newTotal);
@@ -135,16 +214,28 @@ export default function Home() {
       setUnlocked(u);
       localStorage.setItem('blast-unlocked', String(u));
     }
-    const body = JSON.stringify({ stats: r.stats, won: r.won, level: level.n, settings });
-    // AI coach (RAG over the playbook) and AI director (difficulty for the next attempt) run in parallel.
-    const [c, d] = await Promise.allSettled([
-      fetch('/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).then((x) => x.json()),
-      fetch('/api/director', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).then((x) => x.json()),
-    ]);
-    setCoach(c.status === 'fulfilled' ? c.value : { tip: 'Coach is offline. Stay near the middle and keep moving!' });
-    if (d.status === 'fulfilled' && d.value.settings) {
-      setSettings(d.value.settings);
-      setDirector({ message: d.value.message, source: d.value.source });
+    // Director: applied here, once per round id, so re-renders or reopening results can't stack it.
+    if (!applied.current.has(roundId)) {
+      applied.current.add(roundId);
+      const out = applyRound(dir, { roundId, roundNumber, levelIdx, result: r, levels: LEVELS });
+      setDir(out.state);
+      setLastDirector({ record: out.record, earlier: false });
+      localStorage.setItem('blast-director-last', JSON.stringify(out.record));
+    }
+    // Coach: counted facts only. The buttons stay usable while it loads.
+    const facts = coachFacts(r, level);
+    setCoach({ loading: true, facts });
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 9000);
+    try {
+      const res = await fetch('/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ facts }), signal: ctl.signal }).then((x) => x.json());
+      const entry = { facts, res, at: Date.now() };
+      setCoach(entry);
+      localStorage.setItem('blast-coach-last', JSON.stringify(entry));
+    } catch {
+      setCoach({ facts, res: null, failed: true });
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -159,12 +250,47 @@ export default function Home() {
     setScreen('briefing');
   }
 
+  const c = controls(dev.device, dev.family);
+  const renderTip = tipRenderer(c);
+  const report = (log, onClose = () => setAiOpen(false)) => (
+    <AIReport
+      log={log}
+      director={lastDirector?.record}
+      directorEarlier={lastDirector?.earlier}
+      coach={coach}
+      renderTip={renderTip}
+      onClose={onClose}
+    />
+  );
+
+  if (screen === 'labrun') {
+    return (
+      <GameView
+        key={runId}
+        level={LEVELS[0]}
+        settings={settingsFor(0)}
+        lives={START_LIVES}
+        input={inputRef.current}
+        dev={dev}
+        lab={{ ...LAB, label: `RUN ${labRun}` }}
+        playerName={name}
+        onEnd={labEnd}
+        onQuit={() => setScreen('lab')}
+        onRestart={() => setRunId((n) => n + 1)}
+        report={report}
+        rotate={rotate}
+      />
+    );
+  }
+
   if (screen === 'playing' || screen === 'practice') {
     return (
       <GameView
         key={runId}
         practice={screen === 'practice'}
         level={level}
+        playerName={name}
+        report={report}
         settings={settings}
         lives={lives}
         input={inputRef.current}
@@ -179,7 +305,6 @@ export default function Home() {
     );
   }
 
-  const c = controls(dev.device, dev.family);
   const anyPractice = Object.keys(practiceDone).length > 0;
   const needPractice = !practiceDone[dev.device];
   const returning = anyPractice || best > 0;
@@ -201,16 +326,36 @@ export default function Home() {
     <main className={`menu theme-${screen === 'welcome' ? 'home' : themeFor(level).ambience}`}>
       {topbar}
       {prompt}
+      {aiOpen && screen !== 'welcome' && report(result?.aiLog || [])}
       {screen === 'welcome' && (
         <div className="landing">
           <section className="hero">
             <div className="herostage" aria-label="The teal recruit faces Rusty and Pinky on the edge of the Training Yard">
-              <HeroScene />
+              <HeroScene name={cleanName(nameDraft) || DEFAULT_NAME} />
             </div>
             <div className="cta">
               <h1 className="logo">BLAST<span>ARENA</span></h1>
               <p className="objective">Clear three arenas to graduate.</p>
-              <button className="btn play" autoFocus onClick={() => startRun(0)}>▶ Play</button>
+              <div className="namefield">
+                <label htmlFor="pname">What should we call you?</label>
+                <div className="namerow">
+                  <input
+                    id="pname"
+                    value={nameDraft}
+                    placeholder={DEFAULT_NAME}
+                    autoComplete="nickname"
+                    enterKeyHint="go"
+                    spellCheck={false}
+                    onChange={(e) => setNameDraft(cleanName(e.target.value, { forDisplay: false }))}
+                    onBlur={() => commitName()}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); startRun(0); } }}
+                    aria-describedby="pnamehint"
+                  />
+                  {nameDraft && <button className="btn secondary small" onClick={() => { setNameDraft(''); commitName(''); }}>Use “{DEFAULT_NAME}”</button>}
+                </div>
+                <span id="pnamehint" className="muted small">{graphemes(cleanName(nameDraft)).length}/{NAME_MAX} · stays on this device · leave empty to play as {DEFAULT_NAME}</span>
+              </div>
+              <button className="btn play" autoFocus onClick={() => startRun(0)}>▶ Play as {cleanName(nameDraft) || DEFAULT_NAME}</button>
               {returning ? (
                 <button className="btn secondary" onClick={() => { startRun(0); startPractice(); }}>Replay Practice</button>
               ) : (
@@ -223,6 +368,7 @@ export default function Home() {
                   ))}
                 </div>
               )}
+              <button className="btn secondary small" onClick={() => setScreen('lab')}>🧪 AI Lab: see the bots adapt</button>
               <p className="muted small">{best > 0 ? <>Best score <b>{best}</b> · </> : null}<a href="#info" className="morelink">How to play, scoring and the AI ↓</a></p>
             </div>
           </section>
@@ -263,9 +409,10 @@ export default function Home() {
             <div className="card ai">
               <h3>🤖 The AI in this game</h3>
               <ul>
-                <li><b>AI bots</b> chase you, aim ahead of where you're running, dodge bombs, grab power-ups and avoid the edge.</li>
-                <li><b>AI director</b> watches how you play and tunes the bots' aim, speed and aggression for the next level.</li>
-                <li><b>AI coach</b> reads your stats, finds the right advice in a strategy playbook (RAG) and gives you a tip after every level.</li>
+                <li><b>AI bots</b> watch what you do and react. Rush Pinky and she backs off or ducks behind cover. Hide behind the same cover from Rusty and he walks round the far end. Each choice shows as a tag over the bot.</li>
+                <li><b>AI director</b> reads each finished round (lives lost and how, time under pressure, bomb accuracy) and moves the enemy wind-up or aim by one small step, inside that level's limits.</li>
+                <li><b>AI coach</b> picks the matching passages from a strategy playbook (RAG) and gives one tip you can practise, with the source it came from.</li>
+                <li>Open <b>How the AI reacted</b> from the pause menu or the results to see the evidence.</li>
               </ul>
             </div>
             {chip}
@@ -282,8 +429,8 @@ export default function Home() {
             <div className="foes">
               <div className="foe you">
                 <Portrait kind="recruit" />
-                <b>You</b>
-                <span className="muted small">Recruit</span>
+                <b className="pname">{name}</b>
+                <span className="muted small">Recruit (you)</span>
               </div>
               <span className="vs">VS</span>
               {level.bots.map((b) => (
@@ -296,16 +443,14 @@ export default function Home() {
               ))}
             </div>
             <p className="muted small">Time {Math.floor(level.time / 60)}:{String(level.time % 60).padStart(2, '0')} · Lives {'❤️'.repeat(lives)}</p>
-            {director && (
-              <div className="card ai">
-                <h3>🤖 AI director</h3>
-                <p>{director.message}</p>
-                <p className="muted small">
-                  Bot aim {Math.round(settings.botAccuracy * 100)}% · aggression {Math.round(settings.botAggression * 100)}% · speed ×{settings.botSpeed.toFixed(2)} · reaction {settings.reaction.toFixed(2)}s · crate every {Math.round(settings.powerupEvery)}s
-                  {director.source === 'rules' ? ' · (rule mode, Gemini offline)' : ''}
-                </p>
-              </div>
-            )}
+            <p className="muted small arenafeature"><b>{['Padded hurdle', 'Catwalk stairs', 'Shortcut or covered flank'][levelIdx]}</b>: {['walk round either end; it stops low bombs and soaks blasts.', 'steel blockers stop throws and blasts; the railed catwalk on the left is a longer, edge-safe way round.', 'the middle lane is fast but open; the walled flank on the right is longer and blocks throws and blasts.'][levelIdx]}</p>
+            <div className="card ai">
+              <h3>🎚️ AI director</h3>
+              <p className="small">This round: enemy wind-up <b>{settings.windup.toFixed(2)} s</b> · bot aim <b>{Math.round(settings.botAccuracy * 100)}%</b></p>
+              {lastDirector && !lastDirector.earlier && lastDirector.record.takesEffect.levelIdx === levelIdx && lastDirector.record.takesEffect.roundNumber === round.n + 1 ? (
+                <p className="muted small">From round {lastDirector.record.roundNumber}: {describeRecord(lastDirector.record)}. {lastDirector.record.why}</p>
+              ) : <p className="muted small">Level {level.n} base settings. The director adjusts them after each finished round.</p>}
+            </div>
           </div>
           <div className="col actionscol">
             {needPractice ? (
@@ -330,6 +475,25 @@ export default function Home() {
         </div>
       )}
 
+      {screen === 'lab' && (
+        <div className="panel lab">
+          <div className="labhead">
+            <div>
+              <h2>🧪 AI Lab: same fight, two play styles</h2>
+              <p className="muted small">Training Yard, Rusty and Pinky, same start positions and seed ({LAB.seed}), real bot logic, {LAB.time} s each. Nothing here is scored or changes your progress.</p>
+            </div>
+            <div className="labbtns">
+              <button className="btn" autoFocus onClick={() => startLab('A')}>▶ Run A: rush Pinky</button>
+              <button className="btn" onClick={() => startLab('B')}>▶ Run B: hold behind the hurdle</button>
+              <button className="btn secondary small" onClick={() => { setLabTraces({}); localStorage.removeItem('blast-lab'); }}>Clear traces</button>
+              <button className="btn secondary small" onClick={() => setScreen('welcome')}>Home</button>
+            </div>
+          </div>
+          <p className="small"><b>A:</b> run straight at Pinky again and again, punching when you reach her. <b>B:</b> stay behind the hurdle and keep it between you and Rusty, switching sides as he comes round. Watch for tags over the bots: <span className="chip">BACK OFF</span> <span className="chip">COVER</span> <span className="chip">NEW ANGLE</span> <span className="chip">FLANK</span>.</p>
+          <LabCompare traces={labTraces} />
+        </div>
+      )}
+
       {screen === 'result' && result && (() => {
         const last = levelIdx === LEVELS.length - 1;
         const victory = result.won && last;
@@ -342,7 +506,7 @@ export default function Home() {
                   <h1 className="logo result" style={{ color: result.won ? '#2ecc71' : '#ff6b6b' }}>
                     {victory ? 'GRADUATED!' : result.won ? 'LEVEL CLEAR' : 'DEFEATED'}
                   </h1>
-                  <p className="tag">{victory ? 'You beat every arena. Welcome to the Bomb Squad.' : result.reason}</p>
+                  <p className="tag">{victory ? `You beat every arena, ${name}. Welcome to the Bomb Squad.` : result.won ? `Well fought, ${name}. ${result.reason}` : `${result.reason} Shake it off, ${name}.`}</p>
                 </div>
               </div>
               <div className="card stats">
@@ -365,13 +529,22 @@ export default function Home() {
               <button className="btn secondary" onClick={() => setScreen('welcome')}>Home</button>
               <div className="card ai">
                 <h3>🧠 AI coach</h3>
-                {coach?.loading ? <p className="muted">Reading your stats…</p> : (
+                {coach?.loading ? <p className="muted">Reading your round…</p> : coach?.res ? (
                   <>
-                    <p>{coach?.tip}</p>
-                    {coach?.sources?.length > 0 && <p className="muted small">From the playbook: {coach.sources.join(' · ')}{coach.source === 'playbook' ? ' (Gemini offline, showing playbook text)' : ''}</p>}
+                    <p className="small">{coach.res.observation}</p>
+                    <p><b>{renderTip(coach.res.tip)}</b></p>
+                    <p className="muted small">Source <code>{coach.res.sourceId}</code> · {coach.res.mode === 'live' ? 'live model, checked against your stats' : `playbook tip (fallback: ${coach.res.reason === 'no-key' ? 'no model key' : coach.res.reason})`}</p>
                   </>
-                )}
+                ) : <p className="muted">Coach unavailable. Stay near the middle and keep moving.</p>}
               </div>
+              {lastDirector && !lastDirector.earlier && (
+                <div className="card ai">
+                  <h3>🎚️ AI director</h3>
+                  <p className="small">{describeRecord(lastDirector.record)}</p>
+                  <p className="muted small">{lastDirector.record.why} Applies to round {lastDirector.record.takesEffect.roundNumber} ({lastDirector.record.takesEffect.level}).</p>
+                </div>
+              )}
+              <button className="btn secondary small" onClick={() => setAiOpen(true)}>How the AI reacted</button>
               <p className="muted">Best score: <b>{Math.max(best, total)}</b></p>
             </div>
           </div>
@@ -403,7 +576,7 @@ function practiceText(id, c) {
   }
 }
 
-function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit, onPracticeDone, onReady, onReplay, rotate }) {
+function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit, onPracticeDone, onReady, onReplay, rotate, lab = null, playerName, onRestart, report }) {
   const canvasRef = useRef(null);
   const engRef = useRef(null);
   const knobRef = useRef(null);
@@ -411,6 +584,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
   const joyPointer = useRef(null);
   const [paused, setPaused] = useState(false);
   const [prac, setPrac] = useState(null);
+  const [showAI, setShowAI] = useState(false);
   const reported = useRef(false);
   const probeRef = useRef(null);
   const promptPaused = useRef(false);
@@ -431,7 +605,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
   useEffect(() => {
     const lv = practice ? LEVELS[0] : level;
     const eng = new Engine(canvasRef.current, {
-      level: lv, settings, lives, onEnd, input, practice, onPractice: setPrac,
+      level: lv, settings, lives, onEnd, input, practice, onPractice: setPrac, lab, playerName,
       onEvent: (name) => audio.play(name),
     });
     engRef.current = eng;
@@ -570,6 +744,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
       <div ref={probeRef} className="safeprobe" aria-hidden="true" />
       <button className="pausebtn" tabIndex={-1} onClick={togglePause} aria-label="pause">{paused ? '▶' : '⏸'}</button>
       <MuteButton className="gamemute" />
+      {lab && <button className="labreset" tabIndex={-1} onClick={onRestart} aria-label="Restart this lab run">↺</button>}
 
       {practice && prac && !prac.done && (
         <div className={`coachbar${prac.status === 'success' ? ' ok' : ''}`} role="status" aria-live="polite">
@@ -593,11 +768,18 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
 
       {rotate.show && <RotatePrompt onContinue={rotate.dismiss} />}
 
-      {paused && !rotate.show && (
+      {paused && !rotate.show && showAI && report && (
+        <div className="pauseai">{report(engRef.current?.aiLog || [], () => setShowAI(false))}</div>
+      )}
+
+      {paused && !rotate.show && !showAI && (
         <div className="pausemenu">
           {padLost && <p className="padnotice">🎮 Controller disconnected. Reconnect it, or carry on with keyboard or touch.</p>}
           <button className="btn" autoFocus onClick={togglePause}>Resume</button>
-          <button className="btn secondary" onClick={onQuit}>Quit to menu</button>
+          {!practice && report && <button className="btn secondary" onClick={() => setShowAI(true)}>How the AI reacted</button>}
+          {lab && <button className="btn secondary" onClick={onRestart}>Restart this run</button>}
+          {lab && <button className="btn secondary" onClick={() => { const e = engRef.current; setPause(false); e?.finish(false, 'Ended early.'); }}>End run, compare</button>}
+          <button className="btn secondary" onClick={onQuit}>{lab ? 'Back to AI Lab' : 'Quit to menu'}</button>
         </div>
       )}
 
