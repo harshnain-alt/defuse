@@ -1,8 +1,8 @@
 // /api/coach: one grounded tip per round (RAG over the playbook).
-// Retrieval and validation live in lib/coach.js. The model only rephrases a retrieved passage for these
+// Retrieval and validation live in lib/coach.js; the model call is in lib/llm.js. The model only rephrases a retrieved passage for these
 // facts; if there is no key, the call times out, or the answer fails validation, the verified playbook
 // tip is returned at once and labelled as a fallback. The request never contains the player's name.
-import { hasKey, generate, CHAT_MODEL } from '@/lib/gemini';
+import { hasKey, generate, CHAT_MODEL } from '@/lib/llm';
 import { parseFacts, retrieve, fallbackAnswer, validate, COACH_SYSTEM, COACH_SCHEMA, coachPrompt, PLAYBOOK_VERSION } from '@/lib/coach';
 
 export const runtime = 'nodejs';

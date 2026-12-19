@@ -8,8 +8,8 @@ Live: https://defuse-eta.vercel.app
 
 ## Where the AI is
 - **AI bots** (`lib/game/engine.js`, `botAI`): every ~0.3s each bot decides what to do: dodge a bomb that's about to explode, grab a nearby power-up, punch if close, or throw a bomb aimed ahead of where you're running (with some error). It also keeps a preferred distance and steers away from the edge. Each bot type (Grunt, Bomber, Ninja, Boss) has different speed, range, aim and dodge skill.
-- **AI director** (`app/api/director/route.js`): after each level, Gemini reads your stats and returns the bots' settings for the next level as JSON (aim, aggression, speed, reaction time, how often crates drop). The code clamps every value to safe limits. Without a key, a rule-based director does the same job.
-- **AI coach with RAG** (`app/api/coach/route.js`, `lib/playbook.js`): your stats are turned into a description of what went wrong, the closest entries in a strategy playbook are retrieved (Gemini embeddings, or keyword matching without a key), and Gemini writes a short tip using only those entries.
+- **AI director** (`lib/game/director.js`, also exposed at `app/api/director/route.js`): between rounds, bounded rules read how you played and nudge the bots' settings up or down within safe limits.
+- **AI coach with RAG** (`app/api/coach/route.js`, `lib/coach.js`, `lib/playbook.js`): the round's counted stats are scored against a strategy playbook, the best 2–3 entries are retrieved, and a model (Gemini through OpenRouter) rephrases one into a short tip using only those entries. Every answer is checked against your stats; if there's no key, the call is slow, or the check fails, the verified playbook tip is shown and labelled as a fallback.
 
 ## Controls
 - Keyboard: WASD / arrows to move, Space or J to throw a bomb, K or Shift to punch, P to pause.
@@ -17,5 +17,5 @@ Live: https://defuse-eta.vercel.app
 
 ## Run it locally
 1. `npm install`
-2. Put `GEMINI_API_KEY=your-key` in `.env.local` (optional: the game works without it).
+2. Put `OPENROUTER_API_KEY=your-key` in `.env.local` (optional: the game works without it). See `.env.local.example`.
 3. `npm run dev` and open http://localhost:3000
