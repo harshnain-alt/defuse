@@ -622,7 +622,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
     const eng = new Engine(canvasRef.current, {
       level: lv, settings, lives, onEnd, input, practice, onPractice: setPrac, lab, playerName,
       hideNames: new URLSearchParams(window.location.search).get('names') === 'off', // review: ?names=off
-      onEvent: (name) => audio.play(name),
+      onEvent: (name, data) => audio.play(name, data),
     });
     engRef.current = eng;
     if (process.env.NODE_ENV !== 'production') window.__eng = eng; // dev-only handle for automated checks
