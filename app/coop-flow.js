@@ -13,7 +13,7 @@ import { AIReport } from './ai-panels';
 
 export const COOP_LIVES = 4;
 const HOLD_S = 30; // how long the host waits for a dropped guest
-const HOST_GRACE_MS = 8000; // how long a guest waits for a host that vanished without saying goodbye
+const HOST_GRACE_MS = 30000; // how long a guest waits for a host that vanished without saying goodbye (a phone in another app)
 const DEVICE_NAME = { keyboard: 'keyboard', touch: 'touch controls', gamepad: 'a controller' };
 const isDev = process.env.NODE_ENV !== 'production';
 
@@ -111,9 +111,28 @@ export function CoopFlow({ View, nameDraft, setNameDraft, commitName, input, dev
   // Leaving the page (or this screen) says goodbye so the other player gets a clear message.
   useEffect(() => () => { roomRef.current?.leave(false); }, []);
   useEffect(() => {
-    const bye = () => roomRef.current?.leave(false); // a reload is a disconnect, not a goodbye
+    // A reload or a closed tab is a disconnect, not a goodbye. A phone that only suspends the page
+    // (persisted) keeps the room, and picks it up again when the page comes back.
+    const bye = (e) => { if (!e.persisted) roomRef.current?.leave(false); };
+    const back = (e) => { if (e.persisted) roomRef.current?.resume({ fresh: true }); };
+    // Phones drop the connection while the game is in the background (sharing the invite link, a call,
+    // the screen dimming). Back in front: reconnect straight away instead of waiting for a timeout.
+    let hiddenAt = 0;
+    const vis = () => {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      roomRef.current?.resume({ fresh: hiddenAt > 0 && Date.now() - hiddenAt > 3000 });
+    };
+    const online = () => roomRef.current?.resume({ fresh: true });
     window.addEventListener('pagehide', bye);
-    return () => window.removeEventListener('pagehide', bye);
+    window.addEventListener('pageshow', back);
+    document.addEventListener('visibilitychange', vis);
+    window.addEventListener('online', online);
+    return () => {
+      window.removeEventListener('pagehide', bye);
+      window.removeEventListener('pageshow', back);
+      document.removeEventListener('visibilitychange', vis);
+      window.removeEventListener('online', online);
+    };
   }, []);
 
   // A reload on a room link: rejoin as the same player straight away.
