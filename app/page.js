@@ -578,6 +578,8 @@ function practiceText(id, c) {
 
 function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit, onPracticeDone, onReady, onReplay, rotate, lab = null, playerName, onRestart, report }) {
   const canvasRef = useRef(null);
+  const backRef = useRef(null); // 3D view: backdrop under the WebGL canvas
+  const glRef = useRef(null); // 3D view: the arena in WebGL
   const engRef = useRef(null);
   const knobRef = useRef(null);
   const baseRef = useRef(null);
@@ -622,6 +624,8 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
     const eng = new Engine(canvasRef.current, {
       level: lv, settings, lives, onEnd, input, practice, onPractice: setPrac, lab, playerName,
       hideNames: new URLSearchParams(window.location.search).get('names') === 'off', // review: ?names=off
+      // 3D view unless ?view=2d (or WebGL is missing, then the engine falls back to 2D by itself).
+      layers: new URLSearchParams(window.location.search).get('view') === '2d' ? null : { back: backRef.current, gl: glRef.current },
       onEvent: (name, data) => audio.play(name, data),
     });
     engRef.current = eng;
@@ -658,7 +662,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
     input.setMode('game');
     eng.start();
     return () => {
-      eng.stop();
+      eng.destroy();
       window.removeEventListener('resize', measure);
       window.removeEventListener('orientationchange', measure);
       document.removeEventListener('visibilitychange', vis);
@@ -756,7 +760,9 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
 
   return (
     <main className="game">
-      <canvas ref={canvasRef} className="canvas" />
+      <canvas ref={backRef} className="canvas layer" aria-hidden="true" />
+      <canvas ref={glRef} className="canvas layer" aria-hidden="true" />
+      <canvas ref={canvasRef} className="canvas top" />
       <div ref={probeRef} className="safeprobe" aria-hidden="true" />
       <button className="pausebtn" tabIndex={-1} onClick={togglePause} aria-label="pause">{paused ? '▶' : '⏸'}</button>
       <MuteButton className="gamemute" />
