@@ -30,7 +30,7 @@ export function Portrait({ kind, pose = 'idle', face }) {
   return <canvas ref={ref} className="portrait" aria-hidden="true" />;
 }
 
-// Landing page hero: a 5-second loop recorded from a real Training Yard fight in the 3D renderer
+// Landing page hero: a 4-second loop recorded from a real Training Yard fight in the 3D renderer
 // (the teal recruit trades punches with Rusty while Pinky lines up a throw, then Rusty goes over the
 // edge). With reduced motion it shows the still poster instead. The chip previews the chosen name.
 export function HeroScene({ name = 'YOU' }) {

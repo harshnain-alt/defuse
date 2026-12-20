@@ -11,6 +11,8 @@ import { AIReport, LabCompare } from './ai-panels';
 import { audio } from '@/lib/game/audio';
 import { themeFor } from '@/lib/game/arenas';
 import { Portrait, HeroScene, MuteButton, FullscreenButton, RotatePrompt, useLandscapePrompt } from './ui';
+import { CoopFlow, wireNet } from './coop-flow';
+import { RemoteInput, CoverPartner } from '@/lib/game/coop';
 
 const START_LIVES = 3;
 const LAB = { seed: 4242, time: 30 };
@@ -78,12 +80,17 @@ export default function Home() {
   const [runId, setRunId] = useState(0);
   const [practiceDone, setPracticeDone] = useState({});
   const [dev, setDev] = useState({ device: 'keyboard', family: 'generic', padConnected: false, notice: null });
+  const [roomCode, setRoomCode] = useState(''); // from an invite link (?room=CODE)
   const inputRef = useRef(null);
   const level = LEVELS[levelIdx];
 
   useEffect(() => {
     setBest(Number(localStorage.getItem('blast-best') || 0));
     setUnlocked(Number(localStorage.getItem('blast-unlocked') || 1));
+    // Dev builds only: ?practiced=1 marks practice done, so an automated two-browser test can reach Ready.
+    if (process.env.NODE_ENV !== 'production' && new URLSearchParams(window.location.search).get('practiced') === '1') {
+      localStorage.setItem('blast-practice', JSON.stringify({ keyboard: true, touch: true, gamepad: true }));
+    }
     setPracticeDone(readPractice());
     const n = loadName();
     setName(n);
@@ -93,6 +100,8 @@ export default function Home() {
     if (ld) setLastDirector({ record: ld, earlier: true });
     const lc = readJSON('blast-coach-last', null);
     if (lc) setCoach({ ...lc, earlier: true });
+    const rc = new URLSearchParams(window.location.search).get('room');
+    if (rc) { setRoomCode(rc.toUpperCase().slice(0, 5)); setScreen('coop'); }
     const m = new InputManager();
     inputRef.current = m;
     m.attach();
@@ -163,12 +172,23 @@ export default function Home() {
     setScreen('labrun');
   }
 
-  function labEnd(r) {
-    const tr = { recordedAt: Date.now(), seed: r.seed, facts: r.facts, stats: r.stats, log: r.aiLog };
+  async function labEnd(r) {
+    const tr = { recordedAt: Date.now(), seed: r.seed, facts: r.facts, stats: r.stats, log: r.aiLog, players: r.players || null };
     const next = { ...labTraces, [labRun]: tr };
     setLabTraces(next);
     localStorage.setItem('blast-lab', JSON.stringify(next));
     setScreen('lab');
+    if (labRun !== 'C' || !r.players) return;
+    // Co-op demo: the coach reads P1's own numbers, so the tip and its evidence can be opened from the Lab.
+    const p1 = r.players[0];
+    const facts = coachFacts({ stats: p1.stats, facts: p1.facts, won: r.won }, LEVELS[0]);
+    setCoach({ loading: true, facts });
+    try {
+      const res = await fetch('/api/coach', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ facts }) }).then((x) => x.json());
+      setCoach({ facts, res, at: Date.now() });
+    } catch {
+      setCoach({ facts, res: null, failed: true });
+    }
   }
 
   function play() {
@@ -263,10 +283,36 @@ export default function Home() {
     />
   );
 
+  if (screen === 'coop') {
+    return (
+      <main className="menu theme-home">
+        <div className="topbar"><FullscreenButton /><MuteButton /></div>
+        <CoopFlow
+          View={GameView}
+          nameDraft={nameDraft}
+          setNameDraft={setNameDraft}
+          commitName={commitName}
+          input={inputRef.current}
+          dev={dev}
+          practiceDone={practiceDone}
+          onPracticeDone={practiceFinished}
+          rotate={rotate}
+          renderTip={renderTip}
+          coachFacts={coachFacts}
+          initialCode={roomCode}
+          onHome={() => { setRoomCode(''); setScreen('welcome'); }}
+        />
+      </main>
+    );
+  }
+
   if (screen === 'labrun') {
+    // Run C: the same encounter with a scripted teammate (P2) who keeps the barrier between itself and Rusty.
+    const demo = labRun === 'C' ? { demo: { players: [{ pid: 'p1', name, slot: 'P1' }, { pid: 'p2', name: 'Partner', slot: 'P2' }], me: 'p1', role: 'demo', inputs: { p1: inputRef.current, p2: new CoverPartner() } } } : null;
     return (
       <GameView
         key={runId}
+        coop={demo}
         level={LEVELS[0]}
         settings={settingsFor(0)}
         lives={START_LIVES}
@@ -326,7 +372,7 @@ export default function Home() {
     <main className={`menu theme-${screen === 'welcome' ? 'home' : themeFor(level).ambience}`}>
       {topbar}
       {prompt}
-      {aiOpen && screen !== 'welcome' && report(result?.aiLog || [])}
+      {aiOpen && screen !== 'welcome' && screen !== 'lab' && report(result?.aiLog || [])}
       {screen === 'welcome' && (
         <div className="landing">
           <section className="hero">
@@ -355,7 +401,8 @@ export default function Home() {
                 </div>
                 <span id="pnamehint" className="muted small">{graphemes(cleanName(nameDraft)).length}/{NAME_MAX} · stays on this device · leave empty to play as {DEFAULT_NAME}</span>
               </div>
-              <button className="btn play" autoFocus onClick={() => startRun(0)}>▶ Play as {cleanName(nameDraft) || DEFAULT_NAME}</button>
+              <button className="btn play" autoFocus onClick={() => startRun(0)}>▶ Play Solo as {cleanName(nameDraft) || DEFAULT_NAME}</button>
+              <button className="btn secondary" onClick={() => { commitName(); setScreen('coop'); }}>👥 Play with a Friend</button>
               <button className="btn secondary" onClick={() => { startRun(0); startPractice(); }}>{returning ? 'Replay Practice' : 'Practice first (40 s)'}</button>
               {unlocked > 1 && (
                 <div className="row levels">
@@ -395,7 +442,7 @@ export default function Home() {
             <div className="card two">
               <div>
                 <h3>Lives</h3>
-                <p><b>3 lives</b> for the whole run. Falling off or running out of health costs one. Lose them all and you can retry the level.</p>
+                <p><b>3 lives</b> for the whole run. Falling off or running out of health costs one. Lose them all and you can retry the level. <b>Co-op:</b> 4 team lives shared by both players.</p>
               </div>
               <div>
                 <h3>Scoring</h3>
@@ -408,6 +455,7 @@ export default function Home() {
                 <li><b>AI bots</b> watch what you do and react. Rush Pinky and she backs off or ducks behind cover. Hide behind the same cover from Rusty and he walks round the far end. Each choice shows as a tag over the bot.</li>
                 <li><b>AI director</b> reads each finished round (lives lost and how, time under pressure, bomb accuracy) and moves the enemy wind-up or aim by one small step, inside that level's limits.</li>
                 <li><b>AI coach</b> picks the matching passages from a strategy playbook (RAG) and gives one tip you can practise, with the source it came from.</li>
+                <li><b>Co-op:</b> the bots watch each player separately and react to whoever they saw do it. The log names the player.</li>
                 <li>Open <b>How the AI reacted</b> from the pause menu or the results to see the evidence.</li>
               </ul>
             </div>
@@ -481,12 +529,27 @@ export default function Home() {
             <div className="labbtns">
               <button className="btn" autoFocus onClick={() => startLab('A')}>▶ Run A: rush Pinky</button>
               <button className="btn" onClick={() => startLab('B')}>▶ Run B: hold behind the barrier</button>
+              <button className="btn" onClick={() => startLab('C')}>▶ Run C co-op: you rush Pinky, a scripted P2 holds the barrier</button>
               <button className="btn secondary small" onClick={() => { setLabTraces({}); localStorage.removeItem('blast-lab'); }}>Clear traces</button>
               <button className="btn secondary small" onClick={() => setScreen('welcome')}>Home</button>
             </div>
           </div>
           <p className="small"><b>A:</b> run straight at Pinky again and again, punching when you reach her. <b>B:</b> stay behind the barrier and keep it between you and Rusty, switching sides as he comes round. Watch for tags over the bots: <span className="chip">BACK OFF</span> <span className="chip">COVER</span> <span className="chip">NEW ANGLE</span> <span className="chip">FLANK</span>.</p>
           <LabCompare traces={labTraces} />
+          {labTraces.C && (
+            <div className="card ai">
+              <h3>🧠 Coach on run C (P1&apos;s own numbers)</h3>
+              {coach?.loading ? <p className="muted">Reading the run…</p> : coach?.res ? (
+                <>
+                  <p className="small">{coach.res.observation}</p>
+                  <p><b>{renderTip(coach.res.tip)}</b></p>
+                  <p className="muted small">Passage <code>{coach.res.sourceId}</code> · {coach.res.mode === 'live' ? 'live model' : `playbook fallback (${coach.res.reason})`}</p>
+                </>
+              ) : <p className="muted">Finish run C to get a tip.</p>}
+              <button className="btn secondary small" onClick={() => setAiOpen(true)}>How the AI reacted in run C (with the coach&apos;s evidence)</button>
+            </div>
+          )}
+          {aiOpen && labTraces.C && <AIReport log={labTraces.C.log} director={null} coach={coach} renderTip={renderTip} onClose={() => setAiOpen(false)} />}
         </div>
       )}
 
@@ -572,7 +635,8 @@ function practiceText(id, c) {
   }
 }
 
-function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit, onPracticeDone, onReady, onReplay, rotate, lab = null, playerName, onRestart, report }) {
+function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit, onPracticeDone, onReady, onReplay, rotate, lab = null, playerName, onRestart, report, coop = null, readyLabel = 'Ready to Fight' }) {
+  const online = !!coop?.room; // a shared fight never pauses: the menu opens over it
   const canvasRef = useRef(null);
   const backRef = useRef(null); // 3D view: backdrop under the WebGL canvas
   const glRef = useRef(null); // 3D view: the arena in WebGL
@@ -581,6 +645,9 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
   const baseRef = useRef(null);
   const joyPointer = useRef(null);
   const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  pausedRef.current = paused;
+  const [quality, setQuality] = useState('auto');
   const [prac, setPrac] = useState(null);
   const [showAI, setShowAI] = useState(false);
   // The corner key guide fades once you have moved, thrown and punched; the full list stays in pause.
@@ -604,7 +671,9 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
 
   function setPause(p) {
     const e = engRef.current;
-    if (!e || e.over || e.practice?.done || e.paused === p) return;
+    if (!e || e.over || e.practice?.done) return;
+    if (online) { setPaused(p); input.setMode(p ? 'menu' : 'game'); return; }
+    if (e.paused === p) return;
     e.setPaused(p);
     setPaused(p);
     audio.setGamePaused(p);
@@ -612,13 +681,28 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
   }
   function togglePause() {
     const e = engRef.current;
-    if (e) setPause(!e.paused);
+    if (e) setPause(online ? !pausedRef.current : !e.paused);
   }
 
   useEffect(() => {
     const lv = practice ? LEVELS[0] : level;
+    const q0 = localStorage.getItem('blast-quality') === 'high' ? 'high' : 'auto';
+    setQuality(q0);
+    // Co-op: the host's engine runs both players (the guest's controls arrive over the network);
+    // the guest's engine mirrors the host's snapshots and moves its own player at once.
+    let remote = null;
+    let cfg = null;
+    const local = coop?.pilot || input;
+    if (online) {
+      const [a, b] = coop.players;
+      if (coop.role === 'host') {
+        remote = new RemoteInput();
+        cfg = { players: coop.players, me: coop.me, role: 'host', inputs: { [a.pid]: local, [b.pid]: remote } };
+      } else cfg = { players: coop.players, me: coop.me, role: 'guest', inputs: { [coop.me]: local } };
+    } else if (coop?.demo) cfg = coop.demo;
     const eng = new Engine(canvasRef.current, {
-      level: lv, settings, lives, onEnd, input, practice, onPractice: setPrac, lab, playerName,
+      quality: q0, coop: cfg, seed: coop?.seed,
+      level: lv, settings, lives, onEnd, input: online ? local : input, practice, onPractice: setPrac, lab, playerName,
       hideNames: new URLSearchParams(window.location.search).get('names') === 'off', // review: ?names=off
       // 3D view unless ?view=2d (or WebGL is missing, then the engine falls back to 2D by itself).
       layers: new URLSearchParams(window.location.search).get('view') === '2d' ? null : { back: backRef.current, gl: glRef.current },
@@ -648,7 +732,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
     window.addEventListener('resize', measure);
     window.addEventListener('orientationchange', measure);
     const vis = () => {
-      if (document.hidden) setPause(true); // backgrounded: pause the fight
+      if (document.hidden && !online) setPause(true); // backgrounded: pause the fight (a shared fight carries on)
     };
     document.addEventListener('visibilitychange', vis);
     input.onPause = togglePause;
@@ -657,7 +741,9 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
     };
     input.setMode('game');
     eng.start();
+    const unNet = online ? wireNet(eng, coop, remote) : null;
     return () => {
+      unNet?.();
       eng.destroy();
       window.removeEventListener('resize', measure);
       window.removeEventListener('orientationchange', measure);
@@ -681,6 +767,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
   useEffect(() => {
     const e = engRef.current;
     if (!e) return;
+    if (online) return; // a shared fight is not paused by turning the phone
     if (rotate.show && !e.paused && !e.over && !e.practice?.done) {
       promptPaused.current = true;
       setPause(true);
@@ -779,7 +866,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
         <div className="pausemenu done">
           <h2>Practice complete!</h2>
           <p className="muted">You can move, punch, throw, dodge and ring out. The real Training Yard has a 2-minute clock, 3 lives and two AI bots.</p>
-          <button className="btn" autoFocus onClick={onReady}>Ready to Fight</button>
+          <button className="btn" autoFocus onClick={onReady}>{readyLabel}</button>
           <button className="btn secondary" onClick={onReplay}>Replay Practice</button>
         </div>
       )}
@@ -796,8 +883,17 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
           <button className="btn" autoFocus onClick={togglePause}>Resume</button>
           {!practice && report && <button className="btn secondary" onClick={() => setShowAI(true)}>How the AI reacted</button>}
           {lab && <button className="btn secondary" onClick={onRestart}>Restart this run</button>}
+          {engRef.current?.w3d && (
+            <button className="btn secondary small" onClick={() => {
+              const n = quality === 'high' ? 'auto' : 'high';
+              setQuality(n);
+              localStorage.setItem('blast-quality', n);
+              engRef.current?.w3d?.setQuality(n);
+            }}>Graphics: {quality === 'high' ? 'High (full resolution)' : 'Auto (smooth first)'}</button>
+          )}
           {lab && <button className="btn secondary" onClick={() => { const e = engRef.current; setPause(false); e?.finish(false, 'Ended early.'); }}>End run, compare</button>}
-          <button className="btn secondary" onClick={onQuit}>{lab ? 'Back to AI Lab' : 'Quit to menu'}</button>
+          {online && <p className="muted small">The fight carries on while this menu is open.</p>}
+          <button className="btn secondary" onClick={onQuit}>{lab ? 'Back to AI Lab' : online ? 'Leave the match' : 'Quit to menu'}</button>
           <div className="pausecontrols"><ControlsFor device={dev.device} c={c} /></div>
         </div>
       )}

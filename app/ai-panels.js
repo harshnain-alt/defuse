@@ -24,11 +24,12 @@ export function decisionRows(log, max = 3) {
   log.forEach((e, i) => {
     if (e.kind !== 'chose') return;
     const re = CAUSE[e.data.action];
-    const seen = re && [...log.slice(0, i)].reverse().find((x) => x.bot === e.bot && x.kind === 'saw' && re.test(x.text) && e.t - x.t <= 3);
+    // Same bot, same player (co-op: the bot reacts to the player it watched).
+    const seen = re && [...log.slice(0, i)].reverse().find((x) => x.bot === e.bot && x.kind === 'saw' && re.test(x.text) && e.t - x.t <= 3 && (x.data.pid || null) === (e.data.pid || null));
     const reason = e.text.split(': ').slice(1).join(': ');
     const saw = seen || (reason ? { text: reason.charAt(0).toUpperCase() + reason.slice(1) } : null);
     const after = log.slice(i + 1).find((x) => x.bot === e.bot && x.kind === 'result');
-    rows.push({ t: e.t, bot: e.bot, saw: saw?.text || '(no matching observation)', chose: e.text, visible: VISIBLE[e.data.action] || '', after: after ? `${after.text} (${after.t} s)` : 'Nothing yet.' });
+    rows.push({ t: e.t, bot: e.bot, slot: e.data.slot || null, saw: saw?.text || '(no matching observation)', chose: e.text, visible: VISIBLE[e.data.action] || '', after: after ? `${after.text} (${after.t} s)` : 'Nothing yet.' });
   });
   return rows.slice(-max).reverse();
 }
@@ -45,9 +46,10 @@ export function AIReport({ log, director, directorEarlier, coach, renderTip, onC
       </div>
 
       <section className="airow">
-        <h3>🤖 Opponents <span className="muted small">observed you → decided → what you saw</span></h3>
+        <h3>🤖 Opponents <span className="muted small">observed a player → decided → what you saw</span></h3>
         {rows.length ? rows.map((r) => (
           <div key={`${r.t}${r.bot}`} className="aichain">
+            {r.slot && <span><b>Player</b> <span className={`slotchip ${r.slot.toLowerCase()}`}>{r.slot === 'P2' ? '◆' : '●'} {r.slot}</span> {r.bot} was reacting to this player</span>}
             <span><b>Saw</b> {r.saw}</span>
             <span><b>Chose</b> {r.chose}</span>
             <span><b>On screen</b> {r.visible}</span>
@@ -90,12 +92,19 @@ function summarise(tr) {
   const log = tr.log || [];
   const count = (bot, action) => log.filter((e) => e.bot === bot && e.kind === 'chose' && e.data.action === action).length;
   const res = (re) => log.filter((e) => e.kind === 'result' && re.test(e.text)).length;
+  // Co-op run: the same counts per player, so it shows who each bot was reacting to.
+  const by = (slot) => log.filter((e) => e.kind === 'chose' && e.data.slot === slot).length;
+  const pl = tr.players || null;
   return {
-    did: [
+    did: pl ? pl.flatMap((p) => [
+      [`${p.slot} rushes at Pinky`, p.facts.rushes],
+      [`${p.slot} retreats behind the barrier`, p.facts.retreats],
+    ]) : [
       ['Rushes at Pinky (seen by her)', tr.facts.rushes],
       ['Retreats behind the barrier (seen by Rusty)', tr.facts.retreats],
       ['Your bombs / punches', `${tr.stats.bombsThrown} / ${tr.stats.punches}`],
     ],
+    reactedTo: pl ? pl.map((p) => [`Bot decisions about ${p.slot}`, by(p.slot)]) : null,
     chose: [
       ['Pinky backed off', count('Pinky', 'space')],
       ['Pinky ducked behind cover', count('Pinky', 'cover')],
@@ -105,7 +114,7 @@ function summarise(tr) {
       ['Rusty kept the short way', count('Rusty', 'direct')],
     ],
     happened: [
-      ['Bot bombs that hit you', res(/bomb hit you/)],
+      ['Bot bombs that hit you', res(/bomb hit/)],
       ['Bot punches that landed', res(/punch landed/)],
       ['Bot bombs stopped by the barrier', res(/bounced off|blocked .*blast/)],
     ],
@@ -113,18 +122,22 @@ function summarise(tr) {
   };
 }
 
+const RUN_TITLE = { A: 'rush Pinky', B: 'hold behind the barrier', C: 'co-op: P1 rushes Pinky, P2 holds the barrier' };
+
 export function LabCompare({ traces }) {
   const A = traces.A && summarise(traces.A);
   const B = traces.B && summarise(traces.B);
+  const C = traces.C && summarise(traces.C);
   const same = A && B && A.kinds.size === B.kinds.size && [...A.kinds].every((k) => B.kinds.has(k));
   const col = (key, tr, S) => (
     <div className="labcol" key={key}>
-      <h3>Run {key}: {key === 'A' ? 'rush Pinky' : 'hold behind the barrier'}</h3>
+      <h3>Run {key}: {RUN_TITLE[key]}</h3>
       {!tr ? <p className="muted">Not recorded yet.</p> : (
         <>
           <p className="muted small">Recorded {ago(tr.recordedAt)} · seed {tr.seed} · {Math.round(tr.facts.elapsed)} s</p>
-          <h4>What you did</h4>
+          <h4>{S.reactedTo ? 'What each player did' : 'What you did'}</h4>
           <table><tbody>{S.did.map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table>
+          {S.reactedTo && <table><tbody>{S.reactedTo.map(([k, v]) => <tr key={k} className={v ? 'hit' : ''}><td>{k}</td><td>{v}</td></tr>)}</tbody></table>}
           <h4>What the bots chose</h4>
           <table><tbody>{S.chose.map(([k, v]) => <tr key={k} className={v ? 'hit' : ''}><td>{k}</td><td>{v}</td></tr>)}</tbody></table>
           <h4>What happened</h4>
@@ -144,6 +157,7 @@ export function LabCompare({ traces }) {
     <>
       {same && <p className="samewarn">Both runs produced the same set of decisions. The play styles were not different enough to trigger different choices: rush Pinky harder in A, or keep the barrier between you and Rusty in B.</p>}
       <div className="labgrid">{col('A', traces.A, A)}{col('B', traces.B, B)}</div>
+      {C ? <div className="labgrid one">{col('C', traces.C, C)}</div> : null}
     </>
   );
 }
