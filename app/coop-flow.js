@@ -490,8 +490,15 @@ export function CoopFlow({ View, nameDraft, setNameDraft, commitName, input, dev
           <div className="readyrow">
             {!practised ? (
               <>
-                <p className="small">Practice first on this device ({DEVICE_NAME[dev.device]}): about 40 seconds with a dummy.</p>
-                <button className="btn" onClick={() => { setRunKey((k) => k + 1); setPhase('practice'); }}>Start practice</button>
+                <p className="small">New on this device ({DEVICE_NAME[dev.device]})? A 40-second practice with a dummy shows the controls.</p>
+                {meM?.ready ? (
+                  <button className="btn secondary" onClick={() => setReady(false)}>Not ready</button>
+                ) : (
+                  <>
+                    <button className="btn" autoFocus onClick={() => { setRunKey((k) => k + 1); setPhase('practice'); }}>Start practice</button>
+                    <button className="btn secondary" onClick={() => setReady(true)}>Skip practice, I'm ready</button>
+                  </>
+                )}
               </>
             ) : (
               <>
