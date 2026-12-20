@@ -30,20 +30,45 @@ export function Portrait({ kind, pose = 'idle', face }) {
   return <canvas ref={ref} className="portrait" aria-hidden="true" />;
 }
 
-// Landing page hero: a 4-second loop recorded from a real Training Yard fight in the 3D renderer
-// (the teal recruit trades punches with Rusty while Pinky lines up a throw, then Rusty goes over the
-// edge). With reduced motion it shows the still poster instead. The chip previews the chosen name.
-export function HeroScene({ name = 'YOU' }) {
-  const [still, setStill] = useState(false);
-  useEffect(() => { setStill(reducedMotion()); }, []);
+// Title screen backdrop: the real Training Yard in the 3D view, with Rusty, Pinky and the recruit
+// running a short staged loop (lib/game/three/title3d.js). Its first frame is composed as a poster:
+// with reduced motion that frame is all that is drawn. Without WebGL the saved poster image shows.
+export function TitleScene() {
+  const ref = useRef(null);
+  const [state, setState] = useState('loading'); // loading | live | still | poster
+  useEffect(() => {
+    let scene = null;
+    let gone = false;
+    const still = reducedMotion();
+    const onResize = () => scene?.still();
+    import('@/lib/game/three/title3d').then(({ createTitleScene }) => {
+      if (gone || !ref.current) return;
+      scene = createTitleScene(ref.current);
+      if (!scene) { setState('poster'); return; }
+      if (process.env.NODE_ENV !== 'production' || new URLSearchParams(window.location.search).has('capture')) window.__title = scene;
+      if (still) {
+        scene.still();
+        window.addEventListener('resize', onResize);
+        setState('still');
+      } else {
+        scene.still();
+        scene.start();
+        setState('live');
+      }
+      // Warm the briefing's fighter portraits while the title is up, so they are there when it opens.
+      import('@/lib/game/three/portraits').catch(() => {});
+    }).catch(() => !gone && setState('poster'));
+    return () => {
+      gone = true;
+      window.removeEventListener('resize', onResize);
+      scene?.dispose();
+      if (window.__title === scene) window.__title = null;
+    };
+  }, []);
   return (
-    <div className="herovideo">
-      {still ? (
-        <img src="/hero-poster.jpg" alt="" aria-hidden="true" />
-      ) : (
-        <video src="/hero-loop.mp4" poster="/hero-poster.jpg" autoPlay muted loop playsInline preload="auto" aria-hidden="true" />
-      )}
-      <span className="herotag">You play the teal recruit: <b>{name}</b></span>
+    <div className={`titlescene ${state}`} aria-hidden="true">
+      <img src="/hero-poster.jpg" alt="" className="titleposter" />
+      <canvas ref={ref} className="titlecanvas" />
     </div>
   );
 }

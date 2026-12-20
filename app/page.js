@@ -10,9 +10,10 @@ import { cleanName, loadName, saveName, DEFAULT_NAME, NAME_MAX, graphemes } from
 import { AIReport, LabCompare } from './ai-panels';
 import { audio } from '@/lib/game/audio';
 import { themeFor } from '@/lib/game/arenas';
-import { Portrait, HeroScene, MuteButton, FullscreenButton, RotatePrompt, useLandscapePrompt } from './ui';
+import { Portrait, TitleScene, MuteButton, FullscreenButton, RotatePrompt, useLandscapePrompt } from './ui';
 import { CoopFlow, wireNet } from './coop-flow';
 import { RemoteInput, CoverPartner } from '@/lib/game/coop';
+import { TitleMenu } from './title-menu';
 
 const START_LIVES = 3;
 const LAB = { seed: 4242, time: 30 };
@@ -81,6 +82,8 @@ export default function Home() {
   const [practiceDone, setPracticeDone] = useState({});
   const [dev, setDev] = useState({ device: 'keyboard', family: 'generic', padConnected: false, notice: null });
   const [roomCode, setRoomCode] = useState(''); // from an invite link (?room=CODE)
+  const [choose, setChoose] = useState(false); // title: Play pressed, showing Solo / Play with a Friend
+  const [menu, setMenu] = useState(null); // title menu: null | 'main' | 'how' | 'settings'
   const inputRef = useRef(null);
   const level = LEVELS[levelIdx];
 
@@ -145,6 +148,20 @@ export default function Home() {
 
   const rotate = useLandscapePrompt();
 
+  // Soundtrack: the title piece on the menus, each arena's own piece from its briefing on. The fight
+  // view adds the arena's fight layer when the round starts. The title piece is rendered ahead of the
+  // first tap so it starts as soon as sound is allowed.
+  useEffect(() => {
+    const t = setTimeout(() => audio.prepare('title'), 1500);
+    return () => clearTimeout(t);
+  }, []);
+  useEffect(() => {
+    const inLevel = screen === 'briefing' || screen === 'result' || screen === 'playing' || screen === 'practice';
+    if (screen === 'labrun') audio.music('yard');
+    else if (inLevel) audio.music(LEVELS[levelIdx].theme || 'yard');
+    else if (screen !== 'coop') audio.music('title');
+  }, [screen, levelIdx]);
+
   const settings = settingsFor(levelIdx, dir.offsets);
 
   // The name box: whatever is typed is cleaned as you go; an empty box plays as Recruit.
@@ -157,6 +174,7 @@ export default function Home() {
 
   function startRun(i = 0) {
     commitName();
+    setChoose(false);
     setLevelIdx(i);
     setLives(START_LIVES);
     setTotal(0);
@@ -192,12 +210,14 @@ export default function Home() {
   }
 
   function play() {
+    commitName();
     setScoreBefore(total);
     setRunId((n) => n + 1);
     setScreen('playing');
   }
 
   function startPractice() {
+    commitName();
     setRunId((n) => n + 1);
     setScreen('practice');
   }
@@ -360,6 +380,46 @@ export default function Home() {
       <span className="muted small"> · switches to whatever you use</span>
     </p>
   );
+  const howTo = (
+    <div className="howto">
+      <p className="objective">Clear three arenas to graduate.{best > 0 ? <span className="muted small"> · Best score <b>{best}</b></span> : null}</p>
+      <div className="card ctl">
+        <h3>Your controls: {DEVICE_CHIP[dev.device]}</h3>
+        <ControlsFor device={dev.device} c={c} />
+        <details>
+          <summary>Other devices</summary>
+          <div className="three">
+            {['keyboard', 'touch', 'gamepad'].filter((d) => d !== dev.device).map((d) => (
+              <div key={d}><h4>{DEVICE_CHIP[d]}</h4><ControlsFor device={d} c={controls(d, 'generic')} /></div>
+            ))}
+          </div>
+        </details>
+      </div>
+      <div className="card">
+        <h3>Rules</h3>
+        <ul>
+          <li>You're a recruit at Blast Academy. Beat the AI bots in <b>3 arenas</b>: Training Yard, Rooftop and Volcano.</li>
+          <li>Knock bots out by draining their health, or <b>knock them off the edge</b> (ring-out).</li>
+          <li>Clear every bot before the <b>timer</b> runs out.</li>
+          <li>Watch for the <b>!</b> above a bot: it's about to punch or throw. A red circle on the floor shows where a bomb will blow.</li>
+          <li>Crates give power-ups: {Object.values(POWERUPS).map((p) => `${p.icon} ${p.label}`).join(', ')}.</li>
+          <li><b>3 lives</b> for the whole run; falling off or running out of health costs one. <b>Co-op:</b> 4 team lives shared by both players.</li>
+          <li>Points for damage, knockouts, ring-outs, power-ups, time left and lives left.</li>
+        </ul>
+      </div>
+      <div className="card ai">
+        <h3>🤖 The AI in this game</h3>
+        <ul>
+          <li><b>AI bots</b> watch what you do and react. Rush Pinky and she backs off or ducks behind cover. Hide behind the same cover from Rusty and he walks round the far end.</li>
+          <li><b>AI director</b> reads each finished round and moves the enemy wind-up or aim by one small step, inside that level's limits.</li>
+          <li><b>AI coach</b> picks the matching passages from a strategy playbook (RAG) and gives one tip with the source it came from.</li>
+          <li><b>Co-op:</b> the bots watch each player separately; the log names the player.</li>
+          <li>Open <b>How the AI reacted</b> from the pause menu or the results to see the evidence.</li>
+        </ul>
+      </div>
+      {chip}
+    </div>
+  );
   const topbar = (
     <div className="topbar">
       <FullscreenButton />
@@ -370,97 +430,46 @@ export default function Home() {
 
   return (
     <main className={`menu theme-${screen === 'welcome' ? 'home' : themeFor(level).ambience}`}>
-      {topbar}
+      {screen !== 'welcome' && topbar}
       {prompt}
       {aiOpen && screen !== 'welcome' && screen !== 'lab' && report(result?.aiLog || [])}
       {screen === 'welcome' && (
-        <div className="landing">
-          <section className="hero">
-            <div className="herostage" aria-label="The teal recruit faces Rusty and Pinky on the edge of the Training Yard">
-              <HeroScene name={cleanName(nameDraft) || DEFAULT_NAME} />
-            </div>
-            <div className="cta">
-              <h1 className="logo">BLAST<span>ARENA</span></h1>
-              <p className="objective">Clear three arenas to graduate.</p>
-              <div className="namefield">
-                <label htmlFor="pname">What should we call you?</label>
-                <div className="namerow">
-                  <input
-                    id="pname"
-                    value={nameDraft}
-                    placeholder={DEFAULT_NAME}
-                    autoComplete="nickname"
-                    enterKeyHint="go"
-                    spellCheck={false}
-                    onChange={(e) => setNameDraft(cleanName(e.target.value, { forDisplay: false }))}
-                    onBlur={() => commitName()}
-                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); startRun(0); } }}
-                    aria-describedby="pnamehint"
-                  />
-                  {nameDraft && <button className="btn secondary small" onClick={() => { setNameDraft(''); commitName(''); }}>Use “{DEFAULT_NAME}”</button>}
-                </div>
-                <span id="pnamehint" className="muted small">{graphemes(cleanName(nameDraft)).length}/{NAME_MAX} · stays on this device · leave empty to play as {DEFAULT_NAME}</span>
+        <div className="title">
+          <TitleScene />
+          <div className="titleshade" aria-hidden="true" />
+          <div className="titleui">
+            <h1 className="logo">BLAST<span>ARENA</span></h1>
+            {!choose ? (
+              <button key="play" className="btn play titleplay" autoFocus onClick={() => setChoose(true)}>Play</button>
+            ) : (
+              <div className="choose" role="group" aria-label="Choose how to play">
+                <button key="solo" className="btn play" autoFocus onClick={() => startRun(0)}>Solo</button>
+                <button className="btn secondary" onClick={() => setScreen('coop')}>Play with a Friend</button>
+                {unlocked > 1 && (
+                  <div className="row levels">
+                    {LEVELS.slice(1, unlocked).map((l, i) => (
+                      <button key={l.name} className="btn secondary small" onClick={() => startRun(i + 1)}>Level {i + 2}: {l.name}</button>
+                    ))}
+                  </div>
+                )}
+                <button className="btn ghost small" onClick={() => setChoose(false)}>Back</button>
               </div>
-              <button className="btn play" autoFocus onClick={() => startRun(0)}>▶ Play Solo as {cleanName(nameDraft) || DEFAULT_NAME}</button>
-              <button className="btn secondary" onClick={() => { commitName(); setScreen('coop'); }}>👥 Play with a Friend</button>
-              <button className="btn secondary" onClick={() => { startRun(0); startPractice(); }}>{returning ? 'Replay Practice' : 'Practice first (40 s)'}</button>
-              {unlocked > 1 && (
-                <div className="row levels">
-                  {LEVELS.slice(1, unlocked).map((l, i) => (
-                    <button key={l.name} className="btn secondary small" onClick={() => startRun(i + 1)}>Level {i + 2}: {l.name}</button>
-                  ))}
-                </div>
-              )}
-              <button className="btn secondary small" onClick={() => setScreen('lab')}>🧪 AI Lab: see the bots adapt</button>
-              <p className="muted small">{best > 0 ? <>Best score <b>{best}</b> · </> : null}<a href="#info" className="morelink">How to play, scoring and the AI ↓</a></p>
-            </div>
-          </section>
-
-          <section id="info" className="panel info">
-            <div className="card ctl">
-              <h3>Your controls: {DEVICE_CHIP[dev.device]}</h3>
-              <ControlsFor device={dev.device} c={c} />
-              <details>
-                <summary>Other devices</summary>
-                <div className="three">
-                  {['keyboard', 'touch', 'gamepad'].filter((d) => d !== dev.device).map((d) => (
-                    <div key={d}><h4>{DEVICE_CHIP[d]}</h4><ControlsFor device={d} c={controls(d, 'generic')} /></div>
-                  ))}
-                </div>
-              </details>
-            </div>
-            <div className="card">
-              <h3>Rules</h3>
-              <ul>
-                <li>You're a recruit at Blast Academy. Beat the AI bots in <b>3 arenas</b>: Training Yard, Rooftop and Volcano.</li>
-                <li>Knock bots out by draining their health, or <b>knock them off the edge</b> (ring-out).</li>
-                <li>Clear every bot before the <b>timer</b> runs out.</li>
-                <li>Watch for the <b>!</b> above a bot: it's about to punch or throw. A red circle on the floor shows where a bomb will blow.</li>
-                <li>Crates give power-ups: {Object.values(POWERUPS).map((p) => `${p.icon} ${p.label}`).join(', ')}.</li>
-              </ul>
-            </div>
-            <div className="card two">
-              <div>
-                <h3>Lives</h3>
-                <p><b>3 lives</b> for the whole run. Falling off or running out of health costs one. Lose them all and you can retry the level. <b>Co-op:</b> 4 team lives shared by both players.</p>
-              </div>
-              <div>
-                <h3>Scoring</h3>
-                <p>Points for damage, knockouts and ring-outs, power-ups, time left and lives left. Beat your best score.</p>
-              </div>
-            </div>
-            <div className="card ai">
-              <h3>🤖 The AI in this game</h3>
-              <ul>
-                <li><b>AI bots</b> watch what you do and react. Rush Pinky and she backs off or ducks behind cover. Hide behind the same cover from Rusty and he walks round the far end. Each choice shows as a tag over the bot.</li>
-                <li><b>AI director</b> reads each finished round (lives lost and how, time under pressure, bomb accuracy) and moves the enemy wind-up or aim by one small step, inside that level's limits.</li>
-                <li><b>AI coach</b> picks the matching passages from a strategy playbook (RAG) and gives one tip you can practise, with the source it came from.</li>
-                <li><b>Co-op:</b> the bots watch each player separately and react to whoever they saw do it. The log names the player.</li>
-                <li>Open <b>How the AI reacted</b> from the pause menu or the results to see the evidence.</li>
-              </ul>
-            </div>
-            {chip}
-          </section>
+            )}
+          </div>
+          <div className="titlecorner">
+            <MuteButton />
+            <button className="iconbtn" aria-label="Menu" aria-haspopup="dialog" aria-expanded={!!menu} onClick={() => setMenu('main')}>☰</button>
+          </div>
+          {menu && (
+            <TitleMenu
+              view={menu}
+              setView={setMenu}
+              onLab={() => { setMenu(null); setScreen('lab'); }}
+              onPractice={() => { setMenu(null); startRun(0); startPractice(); }}
+              practiceLabel={returning ? 'Replay practice' : 'Practice (40 s)'}
+              how={howTo}
+            />
+          )}
         </div>
       )}
 
@@ -473,8 +482,23 @@ export default function Home() {
             <div className="foes">
               <div className="foe you">
                 <Portrait kind="recruit" />
-                <b className="pname">{name}</b>
-                <span className="muted small">Recruit (you)</span>
+                <label className="namefield inline" htmlFor="pname">
+                  <span className="muted small">Your name</span>
+                  <input
+                    id="pname"
+                    value={nameDraft}
+                    placeholder={DEFAULT_NAME}
+                    autoComplete="nickname"
+                    enterKeyHint="done"
+                    spellCheck={false}
+                    maxLength={24}
+                    onChange={(e) => setNameDraft(cleanName(e.target.value, { forDisplay: false }))}
+                    onBlur={() => commitName()}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitName(); e.currentTarget.blur(); } }}
+                    aria-describedby="pnamehint"
+                  />
+                  <span id="pnamehint" className="muted small">{graphemes(cleanName(nameDraft)).length}/{NAME_MAX} · optional, stays on this device</span>
+                </label>
               </div>
               <span className="vs">VS</span>
               {level.bots.map((b) => (
@@ -706,12 +730,16 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
       hideNames: new URLSearchParams(window.location.search).get('names') === 'off', // review: ?names=off
       // 3D view unless ?view=2d (or WebGL is missing, then the engine falls back to 2D by itself).
       layers: new URLSearchParams(window.location.search).get('view') === '2d' ? null : { back: backRef.current, gl: glRef.current },
-      onEvent: (name, data) => audio.play(name, data),
+      onEvent: (name, data) => {
+        if (name === 'fight') audio.setLayer(true); // the arena's fight layer joins the music
+        audio.play(name, data);
+      },
     });
     engRef.current = eng;
     if (process.env.NODE_ENV !== 'production') window.__eng = eng; // dev-only handle for automated checks
     audio.setGamePaused(false);
     audio.ambience(themeFor(lv).ambience);
+    audio.music(lv.theme || 'yard');
 
     // Safe areas (notch, home bar) measured from CSS env() so the canvas HUD stays clear of them.
     // A rotation lets go of every held input so the fighter does not keep walking.
@@ -750,6 +778,7 @@ function GameView({ practice, level, settings, lives, input, dev, onEnd, onQuit,
       document.removeEventListener('visibilitychange', vis);
       audio.ambience(null);
       audio.setGamePaused(false);
+      audio.setLayer(false);
       input.onPause = null;
       input.onPadLost = null;
       input.clearTouch();

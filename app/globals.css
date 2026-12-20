@@ -292,3 +292,61 @@ kbd { background: #2a375e; border-radius: 4px; padding: 1px 6px; font-size: 13px
 @media (max-width: 620px) { .roster { grid-template-columns: 1fr; } .roomcode { font-size: 1.9rem; } }
 .coopmenu .namefield input { width: 100%; max-width: 360px; font: 700 1rem system-ui, sans-serif; padding: 9px 11px; border-radius: 10px; border: 2px solid #ffffff44; background: #0a0f1f; color: #fff; }
 .seat .slotchip { align-self: flex-start; }
+
+/* ---------- title screen: the live Training Yard, the name, Play ---------- */
+.menu:has(> .title) { padding: 0; min-height: 100dvh; overflow: hidden; background: #c9a77a; }
+.title { position: fixed; inset: 0; overflow: hidden; }
+.titlescene { position: absolute; inset: 0; background: #d8b98c; }
+.titleposter, .titlecanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; }
+.titlecanvas { opacity: 0; transition: opacity 0.25s; }
+.titlescene.live .titlecanvas, .titlescene.still .titlecanvas { opacity: 1; }
+.titlescene.poster .titlecanvas { display: none; }
+/* A soft scrim on the left so the name and Play read over the scene; the fighters sit to the right. */
+.titleshade { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, rgba(14, 22, 38, 0.62) 0%, rgba(14, 22, 38, 0.3) 30%, rgba(14, 22, 38, 0) 52%), linear-gradient(0deg, rgba(14, 22, 38, 0.35) 0%, rgba(14, 22, 38, 0) 28%); }
+.titleui { position: absolute; left: max(28px, env(safe-area-inset-left)); bottom: max(26px, env(safe-area-inset-bottom)); top: max(20px, env(safe-area-inset-top)); width: min(360px, 42vw); display: flex; flex-direction: column; justify-content: space-between; gap: 12px; }
+.titleui .logo { font-size: clamp(42px, 7.2vw, 96px); margin: 0; line-height: 0.9; display: flex; flex-direction: column; text-shadow: 0 4px 0 #7a2b00, 0 10px 30px rgba(0, 0, 0, 0.35); }
+.titleui .logo span { margin-left: 0; text-shadow: 0 4px 0 #8a5a00, 0 10px 30px rgba(0, 0, 0, 0.35); }
+.btn.titleplay { font-size: clamp(22px, 3vw, 30px); padding: 16px 0; width: min(260px, 100%); letter-spacing: 2px; }
+.choose { display: flex; flex-direction: column; gap: 10px; width: min(300px, 100%); }
+.choose .btn.play { font-size: 22px; padding: 14px; }
+.choose .levels { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn.ghost { background: transparent; box-shadow: none; color: #e8f1ff; border: 1px solid #ffffff40; }
+.titlecorner { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px; z-index: 5; }
+.titlecorner .iconbtn { background: rgba(14, 22, 38, 0.55); backdrop-filter: blur(4px); }
+/* Portrait phones: the fighters sit high, the title and Play sit low across the width. */
+@media (max-aspect-ratio: 1/1) {
+  .titleshade { background: linear-gradient(0deg, rgba(14, 22, 38, 0.7) 0%, rgba(14, 22, 38, 0) 45%); }
+  .titleui { left: 20px; right: 20px; width: auto; top: auto; justify-content: flex-end; align-items: center; text-align: center; }
+  .titleui .logo { align-items: center; font-size: clamp(44px, 14vw, 80px); }
+  .btn.titleplay, .choose { width: 100%; }
+}
+/* Landscape phones: smaller type, everything within one screen. */
+@media (max-height: 460px) and (min-aspect-ratio: 1/1) {
+  .titleui { top: max(12px, env(safe-area-inset-top)); bottom: max(14px, env(safe-area-inset-bottom)); width: min(300px, 40vw); }
+  .titleui .logo { font-size: clamp(36px, 7.5vh + 2vw, 64px); }
+  .btn.titleplay { padding: 12px 0; font-size: 22px; }
+  .choose { gap: 7px; }
+  .choose .btn.play { padding: 10px; font-size: 19px; }
+  .choose .btn { padding: 10px 12px; font-size: 15px; }
+}
+
+/* Title menu sheet */
+.sheetwrap { position: fixed; inset: 0; z-index: 40; background: rgba(6, 10, 20, 0.45); display: flex; justify-content: flex-end; }
+.sheet { width: min(460px, 100%); height: 100%; overflow-y: auto; background: #111a30; border-left: 1px solid #ffffff22; padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 20px 16px; display: flex; flex-direction: column; gap: 12px; box-shadow: -10px 0 40px #0008; }
+.sheet.how { width: min(720px, 100%); }
+.sheethead { display: flex; align-items: center; gap: 10px; }
+.sheethead h2 { flex: 1; margin: 0; font-size: 22px; }
+.menulist { display: flex; flex-direction: column; gap: 10px; }
+.sheetbody { display: flex; flex-direction: column; gap: 10px; }
+.howto .card { margin: 0; }
+.howto .objective { margin: 0; font-weight: 800; color: #ffd166; }
+.settings { display: flex; flex-direction: column; gap: 16px; }
+.vol { display: grid; grid-template-columns: 80px 1fr 48px; align-items: center; gap: 10px; font-weight: 700; }
+.vol input { width: 100%; accent-color: #ff7a2f; height: 28px; }
+.check { display: flex; gap: 10px; align-items: center; font-weight: 700; }
+.check input { width: 22px; height: 22px; accent-color: #ff7a2f; }
+.namefield.inline { margin-top: 4px; align-items: center; gap: 3px; }
+.namefield.inline input { width: 150px; text-align: center; padding: 7px 8px; font-size: 15px; }
+.namefield.inline input { font: 700 15px system-ui, sans-serif; border-radius: 10px; border: 2px solid #ffffff44; background: #0a0f1f; color: #fff; }
+.namefield.inline input:focus { outline: none; border-color: #ffd166; box-shadow: 0 0 0 3px #ffd16655; }
+.namefield.inline input::placeholder { color: #8b95c9; }
