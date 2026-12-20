@@ -1,6 +1,6 @@
 # BLAST ARENA
 
-A BombSquad-style arena brawler for the Mesa AI Hackathon (Term 3), built by Harsh Nain.
+An arena brawler (bombs, punches and ring-outs) for the Mesa AI Hackathon (Term 3), built by Harsh Nain.
 
 Throw bombs, throw punches and knock the AI bots off a floating arena. 3 levels, 3 lives, power-ups, a timer and a score to beat. Works on desktop (keyboard) and mobile (touch joystick + buttons).
 

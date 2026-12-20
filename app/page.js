@@ -356,11 +356,7 @@ export default function Home() {
                 <span id="pnamehint" className="muted small">{graphemes(cleanName(nameDraft)).length}/{NAME_MAX} · stays on this device · leave empty to play as {DEFAULT_NAME}</span>
               </div>
               <button className="btn play" autoFocus onClick={() => startRun(0)}>▶ Play as {cleanName(nameDraft) || DEFAULT_NAME}</button>
-              {returning ? (
-                <button className="btn secondary" onClick={() => { startRun(0); startPractice(); }}>Replay Practice</button>
-              ) : (
-                <p className="muted small">First time? Play starts with a short briefing and a 40-second practice.</p>
-              )}
+              <button className="btn secondary" onClick={() => { startRun(0); startPractice(); }}>{returning ? 'Replay Practice' : 'Practice first (40 s)'}</button>
               {unlocked > 1 && (
                 <div className="row levels">
                   {LEVELS.slice(1, unlocked).map((l, i) => (
@@ -389,7 +385,7 @@ export default function Home() {
             <div className="card">
               <h3>Rules</h3>
               <ul>
-                <li>You're a recruit at the Bomb Squad academy. Beat the AI bots in <b>3 arenas</b>: Training Yard, Rooftop and Volcano.</li>
+                <li>You're a recruit at Blast Academy. Beat the AI bots in <b>3 arenas</b>: Training Yard, Rooftop and Volcano.</li>
                 <li>Knock bots out by draining their health, or <b>knock them off the edge</b> (ring-out).</li>
                 <li>Clear every bot before the <b>timer</b> runs out.</li>
                 <li>Watch for the <b>!</b> above a bot: it's about to punch or throw. A red circle on the floor shows where a bomb will blow.</li>
@@ -443,7 +439,7 @@ export default function Home() {
               ))}
             </div>
             <p className="muted small">Time {Math.floor(level.time / 60)}:{String(level.time % 60).padStart(2, '0')} · Lives {'❤️'.repeat(lives)}</p>
-            <p className="muted small arenafeature"><b>{['Padded hurdle', 'Catwalk stairs', 'Shortcut or covered flank'][levelIdx]}</b>: {['walk round either end; it stops low bombs and soaks blasts.', 'steel blockers stop throws and blasts; the railed catwalk on the left is a longer, edge-safe way round.', 'the middle lane is fast but open; the walled flank on the right is longer and blocks throws and blasts.'][levelIdx]}</p>
+            <p className="muted small arenafeature"><b>{['Padded rescue barrier', 'Covered flank', 'Shortcut or covered flank'][levelIdx]}</b>: {['walk round either open end; it stops low bombs and soaks blasts.', 'the open middle is the fast way across; the lane behind the stairwell housing on the left is longer, covered from throws and blasts, and railed against ring-outs.', 'the middle lane is fast but open; the walled flank on the right is longer and blocks throws and blasts.'][levelIdx]}</p>
             <div className="card ai">
               <h3>🎚️ AI director</h3>
               <p className="small">This round: enemy wind-up <b>{settings.windup.toFixed(2)} s</b> · bot aim <b>{Math.round(settings.botAccuracy * 100)}%</b></p>
@@ -484,12 +480,12 @@ export default function Home() {
             </div>
             <div className="labbtns">
               <button className="btn" autoFocus onClick={() => startLab('A')}>▶ Run A: rush Pinky</button>
-              <button className="btn" onClick={() => startLab('B')}>▶ Run B: hold behind the hurdle</button>
+              <button className="btn" onClick={() => startLab('B')}>▶ Run B: hold behind the barrier</button>
               <button className="btn secondary small" onClick={() => { setLabTraces({}); localStorage.removeItem('blast-lab'); }}>Clear traces</button>
               <button className="btn secondary small" onClick={() => setScreen('welcome')}>Home</button>
             </div>
           </div>
-          <p className="small"><b>A:</b> run straight at Pinky again and again, punching when you reach her. <b>B:</b> stay behind the hurdle and keep it between you and Rusty, switching sides as he comes round. Watch for tags over the bots: <span className="chip">BACK OFF</span> <span className="chip">COVER</span> <span className="chip">NEW ANGLE</span> <span className="chip">FLANK</span>.</p>
+          <p className="small"><b>A:</b> run straight at Pinky again and again, punching when you reach her. <b>B:</b> stay behind the barrier and keep it between you and Rusty, switching sides as he comes round. Watch for tags over the bots: <span className="chip">BACK OFF</span> <span className="chip">COVER</span> <span className="chip">NEW ANGLE</span> <span className="chip">FLANK</span>.</p>
           <LabCompare traces={labTraces} />
         </div>
       )}
@@ -506,7 +502,7 @@ export default function Home() {
                   <h1 className="logo result" style={{ color: result.won ? '#2ecc71' : '#ff6b6b' }}>
                     {victory ? 'GRADUATED!' : result.won ? 'LEVEL CLEAR' : 'DEFEATED'}
                   </h1>
-                  <p className="tag">{victory ? `You beat every arena, ${name}. Welcome to the Bomb Squad.` : result.won ? `Well fought, ${name}. ${result.reason}` : `${result.reason} Shake it off, ${name}.`}</p>
+                  <p className="tag">{victory ? `You beat every arena, ${name}. You graduate from Blast Academy.` : result.won ? `Well fought, ${name}. ${result.reason}` : `${result.reason} Shake it off, ${name}.`}</p>
                 </div>
               </div>
               <div className="card stats">

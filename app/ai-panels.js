@@ -93,7 +93,7 @@ function summarise(tr) {
   return {
     did: [
       ['Rushes at Pinky (seen by her)', tr.facts.rushes],
-      ['Retreats behind the hurdle (seen by Rusty)', tr.facts.retreats],
+      ['Retreats behind the barrier (seen by Rusty)', tr.facts.retreats],
       ['Your bombs / punches', `${tr.stats.bombsThrown} / ${tr.stats.punches}`],
     ],
     chose: [
@@ -107,7 +107,7 @@ function summarise(tr) {
     happened: [
       ['Bot bombs that hit you', res(/bomb hit you/)],
       ['Bot punches that landed', res(/punch landed/)],
-      ['Bot bombs stopped by the hurdle', res(/bounced off|blocked .*blast/)],
+      ['Bot bombs stopped by the barrier', res(/bounced off|blocked .*blast/)],
     ],
     kinds: new Set(log.filter((e) => e.kind === 'chose').map((e) => `${e.bot}:${e.data.action}`)),
   };
@@ -119,7 +119,7 @@ export function LabCompare({ traces }) {
   const same = A && B && A.kinds.size === B.kinds.size && [...A.kinds].every((k) => B.kinds.has(k));
   const col = (key, tr, S) => (
     <div className="labcol" key={key}>
-      <h3>Run {key}: {key === 'A' ? 'rush Pinky' : 'hold behind the hurdle'}</h3>
+      <h3>Run {key}: {key === 'A' ? 'rush Pinky' : 'hold behind the barrier'}</h3>
       {!tr ? <p className="muted">Not recorded yet.</p> : (
         <>
           <p className="muted small">Recorded {ago(tr.recordedAt)} · seed {tr.seed} · {Math.round(tr.facts.elapsed)} s</p>
@@ -142,7 +142,7 @@ export function LabCompare({ traces }) {
   );
   return (
     <>
-      {same && <p className="samewarn">Both runs produced the same set of decisions. The play styles were not different enough to trigger different choices: rush Pinky harder in A, or keep the hurdle between you and Rusty in B.</p>}
+      {same && <p className="samewarn">Both runs produced the same set of decisions. The play styles were not different enough to trigger different choices: rush Pinky harder in A, or keep the barrier between you and Rusty in B.</p>}
       <div className="labgrid">{col('A', traces.A, A)}{col('B', traces.B, B)}</div>
     </>
   );
